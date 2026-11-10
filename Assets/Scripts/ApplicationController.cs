@@ -110,7 +110,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
                 Debug.LogWarning("[ApplicationController] A PoolEntry has no prefab assigned — skipped.");
                 continue;
             }
-            ObjectPool.Register(entry.prefab, entry.initialSize);
+            ObjectPool.Register(entry.prefab, entry.initialSize, entry.colorID);
         }
         Debug.Log("[ApplicationController] ObjectPool registered " + PoolSpaceObjects.PoolObjects.Count + " prefab type(s).");
     }

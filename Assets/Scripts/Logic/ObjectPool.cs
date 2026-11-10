@@ -30,11 +30,24 @@ public class ObjectPool
     private readonly Dictionary<GameObject, Queue<SpaceObject>> pools = new Dictionary<GameObject, Queue<SpaceObject>>();
     private readonly Dictionary<SpaceObject, GameObject> objectPrefabs = new Dictionary<SpaceObject, GameObject>();
 
+    // Color references live in their OWN dictionary keyed by Color32, so pooled
+    // effects (explosions of different colors) can be fetched by COLOR instead
+    // of by prefab reference. Registered alongside Register():
+    //   pools.Add(prefab, queue);           // the prefab's pool (already existed)
+    //   RegisterColor(colorID, prefab);     // the color -> prefab reference
+    private readonly Dictionary<Color32, SpaceObject> colorPrefabs = new Dictionary<Color32, SpaceObject>();
+
     /// <summary>
     /// Pre-fill a pool for one prefab (called once per SOPoolSpaceObjects
     /// entry). Instantiates `initialSize` inactive instances and enqueues them.
     /// </summary>
-    public void Register(GameObject prefab, int initialSize = 10)
+    /// <summary>
+    /// Optional colorID variant: registers the prefab AND its color reference in
+    /// one call. default(Color32) (alpha 0) means "no color registered" — every
+    /// registered color gets its alpha forced to 255, so alpha 0 can never be a
+    /// real lookup key and is a safe "unset" sentinel.
+    /// </summary>
+    public void Register(GameObject prefab, int initialSize = 10, Color32 colorID = default)
     {
         if (prefab == null) return;
 
@@ -68,6 +81,45 @@ public class ObjectPool
             objectPrefabs.Add(obj, prefab);
         }
         pools.Add(prefab, queue);
+
+        if (colorID.a != 0)
+            RegisterColor(colorID, prefab.GetComponent<SpaceObject>());
+    }
+
+    /// <summary>
+    /// Maps a color to the prefab that represents it, so effects can be fetched
+    /// by color: GetSpaceObjectOfColor&lt;Effect&gt;(Color.orangeRed).
+    /// The alpha is forced to 255 so the LOOKUP color and the REGISTER color
+    /// always match even if the caller passed a translucent color.
+    /// </summary>
+    public void RegisterColor(Color32 color, SpaceObject prefab)
+    {
+        color.a = 255;
+
+        if (colorPrefabs.ContainsKey(color))
+        {
+            Debug.LogWarning("[ObjectPool] Color '" + color + "' registered more than once — keeping the first prefab.");
+            return;
+        }
+        colorPrefabs.Add(color, prefab);
+    }
+
+    /// <summary>
+    /// Take one active instance of the prefab registered under `color`. Returns
+    /// null (with a log) if that color was never registered.
+    /// </summary>
+    public T GetSpaceObjectOfColor<T>(Color32 color) where T : SpaceObject
+    {
+        color.a = 255;
+
+        if (colorPrefabs.TryGetValue(color, out SpaceObject prefab))
+            return Get<T>(prefab.gameObject);
+        else
+        {
+            Debug.LogError("[ObjectPool] No prefab registered for color '" + color +
+                "' — register it with RegisterColor (or Register with a colorID).");
+            return null;
+        }
     }
 
     /// <summary>

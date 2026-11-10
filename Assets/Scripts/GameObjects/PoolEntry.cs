@@ -20,4 +20,7 @@ public class PoolEntry
 
     [Tooltip("How many instances to pre-instantiate at boot (the pool grows on demand if more are needed).")]
     public int initialSize = 10;
+
+    [Tooltip("Optional color identity for this prefab. Set the alpha above 0 to register it: effects can then be fetched with ObjectPool.GetSpaceObjectOfColor<Effect>(color). Alpha 0 = not registered.")]
+    public Color32 colorID = new Color32(0, 0, 0, 0);
 }
