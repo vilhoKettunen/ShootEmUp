@@ -30,7 +30,7 @@ RectTransform:
   m_GameObject: {fileID: 135534800811638955}
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 8692283019664396097}
@@ -143,6 +143,12 @@ MonoBehaviour:
     View: {fileID: 4977929420187444063, guid: 4ee9578ef1b466f438be6783446d3194, type: 3}
   - UiLayer: 0
     View: {fileID: 7303533817365578837, guid: 9833eb25893087c4da520073fdeb2783, type: 3}
+  - UiLayer: 2
+    View: {fileID: 9010000000000000401, guid: d0c0ffee1111111111111111000000d4, type: 3}
+  - UiLayer: 2
+    View: {fileID: 9020000000000000401, guid: d0c0ffee1111111111111111000000d5, type: 3}
+  - UiLayer: 2
+    View: {fileID: 9030000000000000401, guid: d0c0ffee1111111111111111000000d6, type: 3}
 --- !u!1 &2616000590266431523
 GameObject:
   m_ObjectHideFlags: 0
@@ -175,7 +181,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
   m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: 1000, y: 500}
+  m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!1 &2801023598365141573

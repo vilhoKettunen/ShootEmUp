@@ -1,0 +1,55 @@
+===========================================================================
+TASK 8 — Wave system · Code changes & why (rule refs AGENTS.md §2.x)
+===========================================================================
+
+1. PoolEntry.ColorID (Color32, default new Color32(0,0,0,255))
+   WHY: the teacher's task-8 fix for "index 15 or 17?" — a unique ID per pooled prefab. Our pool
+   already stores colorPrefabs + GetSpaceObjectOfColor<T> (task 9 extension landed early). The wave
+   grid's colors ARE these IDs; black is reserved as "empty cell" so no prefab may use black (§2.3:
+   identity by data/type, never tags).
+
+2. EnemyWave [Serializable] plain class (WaveTexture / RowInterval=0.5f / DelayBeforeWave=3f)
+   WHY §2.4: it is pure data+defaults, needs no Unity lifecycle; lives inside a ScriptableObject list.
+   Teacher's exact class from screenshot 8/152008.
+
+3. SOWaveSequence : ScriptableObject (List<EnemyWave>, get-only Waves property)
+   WHY: data asset = the level definitions; CreateAssetMenu per teacher. Loaded from Resources so ANY
+   scene can boot it (§2.5 — no scene dependency). Our instance holds defaults; real textures are
+   generated at runtime.
+
+4. EnemyWavePlayer (plain C# class, NOT MonoBehaviour)
+   - ctor(ObjectPool, Camera, SOPoolSpaceObjects); PlayWave(wave, token) async Awaitable pixel loop.
+   WHY §2.4: no lifecycle needed — it is driven by WaveManager's await chain; dependencies injected in
+   the constructor (DI-style, testable). Plain C# = portable + unit-testable. Pixel loop is the teacher's
+   verbatim algorithm (GetPixels32, index y*width+x, bottom-left start, GetSpawnPositionAbove per column).
+   - Deviation: RowInterval multiplied by a lap scale (difficulty ramp) — one field, easy to justify.
+
+5. WaveManager (plain C# class)
+   - StartWaves(): CancellationTokenSource + while(!token) over waves; OnWaveStarted/OnAllWavesFinished
+     static events; StopWaves() cancels; catch OperationCanceledException.
+   WHY: matches teacher's 10.md cancellation pattern — Cancel() alone cannot abort a nested await chain,
+   the token flows through every await (PlayWave + WaitForSecondsAsync). Events = §2.7 decoupling:
+   ApplicationController reacts to waves without WaveManager knowing any UI/game-state exists.
+
+6. WaveGenerator (plain C#, OUR addition)
+   - Input WaveDifficultySettings (preset, per-enemy weights, density, RowInterval, seed); output a
+     Texture2D via SetPixels32; weighted random over enemy colorIDs; black elsewhere; obstacle cells rare;
+     boss texture = one fixed cell.
+   WHY plain C# (§2.4): testable without Unity — feed settings, assert pixel colors/counts for a seed.
+   WHY procedural at all: teacher's own 8.md text says wave data could be JSON with zero editor use;
+   we keep his PIXEL PIPELINE untouched and only swap the authoring step. Review justification ready:
+   "scripted waves" = deterministic seeded generation, difficulty becomes player-facing design.
+
+7. UiViewDifficulty (: UiView) + prefab
+   WHY: settings chosen in UI flow through ApplicationController.StartNewGame(settings) into WaveManager;
+   views stay dumb (push-only), state stays in the controller (§2.7). In-memory only — no PlayerPrefs
+   complexity (simple+justified per grading note).
+
+8. Lap ramp (RowInterval x0.8 floor 0.25s, SpeedScale x1.15 cap 2x, weight shift)
+   WHY: main.md "jatkuu vaikeampana (esim. nopeampana)" after the final boss — literally satisfied by an
+   endless loop with scaled timing/speed instead of a victory screen. Boss fixed as wave 7 keeps the
+   "boss after 5-10 waves" guarantee regardless of menu tuning.
+
+Rule check summary: no tags (§2.3), plain-C# logic classes (§2.4), Resources-loaded data so any scene
+boots (§2.5), references injected once in constructors (§2.6), responsibilities split generator/player/
+manager/controller (§2.7), everything spawned from pool prefabs, zero hand-placed objects (§2.8).

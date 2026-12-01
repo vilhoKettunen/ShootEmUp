@@ -1,4 +1,4 @@
-﻿# AGENTS.md — Shoot 'em up Course Project: Rules, Criteria & Instructions
+# AGENTS.md — Shoot 'em up Course Project: Rules, Criteria & Instructions
 
 > This file is the **binding instruction set** for working in the ShootEmUp Unity
 > project. It contains the course grading rules (strict), the game design spec, and
@@ -145,10 +145,13 @@ NOT put input-handling logic into other classes (e.g. keep it out of
 
 | Area | Files |
 |---|---|
-| Core | `Assets/Scripts/ApplicationController.cs`, `Assets/Scripts/PlayerController.cs`, `Assets/Scripts/UIController.cs` |
-| UI system | `Assets/Scripts/UI/UiElement.cs`, `UiView.cs`, `UiViewsList.cs`, `UiViewsListItem.cs`, `UiMainMenuButton.cs`, `Views/UiViewMainMenu.cs` |
-| Audio | `Assets/Scripts/AudioScripts/AudioController.cs`, `MusicPlayList.cs` |
-| Helpers | `Assets/Scripts/Helper/SingletonMono.cs`, `EassingFunctions.cs` |
+| Core | `Assets/Scripts/ApplicationController.cs`, `PlayerController.cs`, `InputController.cs`, `UIController.cs` |
+| Game objects | `GameObjects/SpaceObject.cs` (+`IDamageable.cs`, `PoolEntry.cs`), `Enemy.cs`, `EnemyVulture.cs`, `EnemyFalcon.cs`, `EnemyZigzag.cs`, `EnemyDropper.cs`, `EnemyTank.cs`, `BossEnemy.cs`, `Obstacle.cs`, `Bullet.cs`, `Collectable.cs`, `WeaponPickup.cs`, `ExtraLife.cs`, `BombPickup.cs`, `Effect.cs` |
+| Logic (plain C#, §2.4) | `Logic/ObjectPool.cs`, `Weapon.cs`, `MovementPatterns.cs`, `EnemyWave.cs`, `WaveSpawnType.cs`, `WaveDifficultySettings.cs`, `WaveGenerator.cs`, `EnemyWavePlayer.cs`, `WaveManager.cs` |
+| UI system | `UI/UiElement.cs`, `UiView.cs`, `UiViewsList.cs`, `UiViewsListItem.cs`, `UiMainMenuButton.cs`, `Views/UiViewMainMenu.cs`, `UiViewHud.cs`, `UiViewPauseMenu.cs`, `UiViewGameOver.cs`, `UiViewDifficulty.cs` |
+| Audio | `AudioScripts/AudioController.cs`, `MusicPlayList.cs` |
+| Helpers | `Helper/SingletonMono.cs`, `EassingFunctions.cs`, `CameraHelper.cs`, `SimpleSpriteAnimator.cs`, `ScrollingBackground.cs` (decorative §2.5) |
+| ScriptableObjects | `ScriptableObjects/SOPoolSpaceObjects.cs`, `SOWeaponSpecs.cs`, `SOMovementParameters.cs`, `SOWaveSequence.cs` |
 | Generated | `Assets/Settings/InputSystem_Actions.cs` — Unity-generated, do not edit by hand |
 
 Naming conventions observed in the template (keep them):
@@ -157,6 +160,40 @@ Naming conventions observed in the template (keep them):
 - Generic helpers live in `Assets/Scripts/Helper/`.
 - Use the existing `SingletonMono` helper for singleton MonoBehaviours rather
   than inventing new singleton patterns.
+
+Architecture decisions that landed (all additions above are complete):
+- Input lives ONLY in `InputController` (§2.1); boot uses `Instance`, consumers use `Current`.
+  `InputController` wires its actions in `OnEnable`/`OnDisable` (stored delegate fields so `-=`
+  matches): `SingletonMono.Instance` creates the GameObject but a freshly added component's
+  `Awake`/`Start` only run next frame, and ApplicationController subscribes immediately (§2.5).
+- `SpaceObject` collision flows through BOTH `OnTriggerEnter2D` and `OnCollisionEnter2D` with
+  identical guards → virtual `OnCollision(SpaceObject)`; trigger colliders still required on
+  interactive prefabs so solid-vs-solid contact never double-fires (§2.3 type routing).
+- Wave pipeline is plain C# (`WaveManager`/`EnemyWavePlayer`/`WaveGenerator`) fed by the pool;
+  Unity's async `Awaitable` + CancellationToken drives pacing (§2.4). Empty `SOWaveSequence`
+  asset = procedural waves from difficulty presets (Easy/Normal/Hard), 6 waves + boss per lap,
+  ramp: row interval ×0.8 (floor .25s), enemy SpeedScale ×1.15 (cap 2×).
+- `Helper/AsyncRunner.cs` (`SingletonMono`) hosts plain-C# `async Awaitable` loops via a coroutine:
+  Unity 6000.5.10f1 exposes `Awaitable` but NOT the `.Coroutine()` launcher (separate assembly), so
+  WaveManager/Enemy/BossEnemy call `AsyncRunner.Instance.Run(task, token)` (§2.4 + §2.5).
+- Player is POOLED like everything else; `PlayerController.CurrentPlayer`/`CurrentPosition`
+  are static snapshots set from OnEnable/OnDisable — never a singleton (§2.7).
+- `Enemy.NotifyHealthChanged()` is the protected raise hook so `BossEnemy` can announce HP
+  for the HUD boss bar (C# forbids invoking another type's event).
+- Deleted cleanup items: `TestDummy.cs`, malformed `Enemies/GameObject.prefab`, test-spawn
+  block in `ApplicationController`, duplicate `Resources\Weapons` + `Resources\Movement`
+  asset copies, leftover `<Keyboard>/e` WeaponSelect binding (§2.7/§2.8).
+
+### Task Progress Log
+| Task | Status | Docs |
+|---|---|---|
+| 1-5. SpaceObject/movement/weapons/pool/collisions | ✅ code done; editor fixes pending (task-05 C1/C2) | `task-01..task-05/` |
+| 7. Midterm review items | ✅ presented (halfway return done) | `CodeReview_StudyGuide.md` |
+| 8. Wave system (procedural texture pipeline) | ✅ code + assets done; play-test pending | `task-08-waves/` |
+| 9. Effects/views/audio/VFX | ✅ code + prefabs done; play-test pending | `task-09-effects-views/` |
+| 10. Events + InputController + game state | ✅ code done; play-test pending | `task-10-events-input/` |
+| 11. Boss + roster + drops + bombs + obstacles | ✅ code + prefabs done; play-test pending | `task-11-boss-powerups/` |
+| Finalization master plan + checklist | ✅ written; editor steps in `editor-actions.txt` | `FINAL-PLAN-and-CHECKLIST.txt`, `FINAL-CHECKLIST.txt`, `CODE-REVIEW-PREP.txt` |
 
 ---
 
@@ -178,6 +215,10 @@ Naming conventions observed in the template (keep them):
 4. **No tags** in any code (2.3); **no per-frame `GetComponent`/`Find`** (2.6).
 5. Match existing code style (indentation, naming, comment density).
 6. Prefer minimal, targeted changes over refactors unless the exercise asks.
+   **Ask the user questions ONLY with the `ask_user_question` tool**, never as
+   plain prose in the reply. Batch the whole current round of decisions into one
+   tool call (one question item per decision, recommended option first and
+   labelled "(Recommended)"). This applies to grilling/interview rounds too.
 7. **Update this file** when new conventions, class additions, or architecture
    decisions are made (e.g. when `InputController` or `Enemy`/`BossEnemy` are
    created, add them to the Code Map).

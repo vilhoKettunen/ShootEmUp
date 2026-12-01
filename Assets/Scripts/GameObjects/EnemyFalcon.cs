@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// Enemy ship: a small FALCON fighter that moves down the screen with an
@@ -59,13 +59,22 @@ public class EnemyFalcon : Enemy
     {
         if (!initialized || !IsActive) return;
 
-        elapsed += Time.deltaTime;
+        elapsed += Time.deltaTime * SpeedScale; // lap ramp scales movement speed
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
     }
 
-    /// <summary>Per-frame: advance the movement.</summary>
+    /// <summary>The falcon's signature: aimed shots at the player (spec: shooting direction differs per type).</summary>
+    protected override Vector2 GetAimDirection()
+    {
+        Vector2 playerPos = PlayerController.CurrentPosition;
+        Vector2 aim = playerPos - (Vector2)transform.position;
+        return aim.sqrMagnitude > 0.01f ? aim.normalized : Vector2.down;
+    }
+
+    /// <summary>Per-frame: advance the movement + off-screen recycle.</summary>
     private void Update()
     {
         Move();
+        UpdateDespawn();
     }
 }

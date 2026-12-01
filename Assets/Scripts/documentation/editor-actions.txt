@@ -1,0 +1,426 @@
+===========================================================================
+EDITOR ACTIONS — everything still to do inside the Unity editor
+(2026-11-30) All code + assets/prefabs were hand-authored; this file is the
+ONLY remaining manual work. Do it in order; each step says WHERE and WHY.
+===========================================================================
+
+## STEP 0 — Open the project (import pass)
+- Open ShootEmUp.sln / open the folder in Unity Hub (6000.5.10f1).
+- Unity will import everything we authored by hand (prefabs, .assets, metas).
+  Watch the Console: red errors here usually mean one broken guid — report them.
+- Expected first-time noise only: shader/lighting baking. Wait for it to finish.
+- FIXED 2026-11-30: nine "Could not extract GUID" warnings were caused by our
+  hand-written guids being 31 chars instead of Unity's required 32 hex digits.
+  All of them are padded now (PickupDriftMovement, WaveSequence, Boss, enemies,
+  pickups, effects, UI view prefabs). If the console still shows any guid
+  warning after reimport, paste the exact line to the assistant.
+
+## STEP 1 — Scene check (Assets/Scenes/Main.unity)
+The scene contains ONLY: Main Camera, Global Light 2D, EventSystem, ApplicationController,
+BackgroundStarfield (decorative §2.5). There is NO Canvas in the scene on purpose: the UI
+canvas comes from Resources/UI.prefab at boot (§2.8), and it carries its own CanvasScaler
+(scale-with-screen-size) + GraphicRaycaster. A hand-placed scene canvas with a wrong scaler
+is exactly what made UI look "missing" in earlier rounds — if you ever add one, delete it.
+- [ ] Select the "ApplicationController" GameObject → Inspector should show NO
+      serialized fields at all. WHY: everything loads by GUID from Assets/Prefabs/
+      (UI, PlayersShip) and Assets/Resources/ (PoolSpaceObjects, WaveSequence), and
+      the camera comes from Camera.main — nothing to drag, by design (§2.5 + §2.8).
+- FIXED 2026-12-07 (THE missing-color spam, REAL root cause — earlier guesses were
+  wrong): PoolSpaceObjects.asset rows pointed at prefab GUIDs that existed nowhere in
+  the project. Unity silently drops serialized references whose GUID has no .meta, so
+  entry.prefab arrived NULL at boot and every later lookup logged "No prefab registered
+  for color RGBA(255,69,0…)" (explosion), RGBA(173,255,47…) (pickup spark) and
+  RGBA(255,140,0…) (bomb pickup). Every GUID in the asset was re-read from each prefab's
+  .meta sidecar and corrected; Init now logs a NAMED error per NULL row so this class of
+  breakage can never hide again. Teaching point: a GUID is Unity's identity for an asset —
+  hand-authored YAML must COPY guids from .meta files, never invent them; a bad guid fails
+  silently at load, not loudly at edit time.
+- FIXED 2026-12-07 (dangling material on every sprite prefab): all SpriteRenderers
+  referenced material guid a97c105638bdf8b4a8650670310a4cd3, which no .meta defined — the
+  URP built-in Sprite-Unlit-Default lives inside the PACKAGE and its guid is not usable
+  from Assets YAML. Created Assets/Materials/SpriteUnlitDefault.mat carrying exactly that
+  guid, bound to the package shader Sprite-Unlit-Default (guid 13c02b14c4d048fa9653293d54f6e0e1).
+  Teaching point: type: 2 references point at project assets; package internals are not
+  addressable that way — author a real asset with the guid instead of praying Unity resolves it.
+- FIXED 2026-12-07 ("There are 2 event systems in the scene" STILL spamming after the
+  ownership fix): timing, not logic. During scene activation Unity enables DontDestroyOnLoad
+  objects FIRST — our hub's OnEnable ran before the new scene's authored EventSystem existed,
+  so EnsureEventSystem saw none and created ours; one frame later the scene's own woke up
+  beside it → warning every frame (editor-only check in uGUI EventSystem.Update). OnEnable now
+  defers its pass by one frame (coroutine yield), when FindObjectsByType can honestly answer
+  "who exists?", and the reconciliation PREFERS our survivor over fresh scene copies (ours
+  serves the UI canvases that also survive) while DestroyImmediate-ing the rest. Init keeps the
+  direct call — boot happens before any scene object, so creating ours there is correct.
+  Teaching point: lifecycle order IS the bug surface: DontDestroyOnLoad OnEnable fires before
+  scene Awake; checks that enumerate the world must run after the world exists.
+- FIXED 2026-12-07 (round 2 of BOTH remaining errors, found by matching the console to the
+  code line by line):
+  a) "Prefab 'PlayersShip' is NOT registered" + "WaveGenerator needs … at least one spawn
+     type" on Start, even though boot registered everything: pool keys are prefab GameObject
+     INSTANCES. With play-mode domain reload DISABLED, an asset reimport between boot and
+     Start swaps Unity's in-memory asset object — the cached playerPrefab and the rows the
+     difficulty view reads become stale copies, so Get() misses and BuildSpawnTypesFromPoolConfig
+     finds nothing. Fix: ApplicationController.ReconcilePoolKeys() runs at every StartNewGame —
+     reloads PoolSpaceObjects.asset, registers any row whose instance is foreign to the pool
+     (IsRegistered check added to ObjectPool; already-registered rows stay silent), and adopts
+     the live instances as cached keys. SpawnPlayer also retries once through it before reporting.
+  b) EventSystem spam survived round 1 because Unity 6 fires OnDisable/OnEnable on
+     DontDestroyOnLoad objects TWICE per scene load (departing + incoming). The one-frame guard
+     (reconcileQueued) let the second pass run on a LATER frame — after the scene's authored
+     EventSystem woke up — and EnsureEventSystem's early-return saw ours as alive, so nothing
+     reconciled the pair. Fix: lastReconcileFrame timestamp check in ReconcileEventSystemNextFrame;
+     at most one reconciliation per frame, double enable becomes harmless.
+  Teaching point: (a) a Dictionary<GameObject,…> keyed on asset instances assumes instance
+  identity is stable — editor reloads break that assumption, so derive keys from the data asset
+  at use time; (b) lifecycle callbacks can fire MULTIPLE times per transition — guard with frame
+  numbers, not just "already queued" booleans.
+- FIXED 2026-12-07 round 3 (my own mistake caught by Unity's parser): the explanatory comment
+  block I had put INSIDE PoolSpaceObjects.asset broke it entirely —
+  "Unable to parse file Assets/Resources/PoolSpaceObjects.asset: Parser Failure at line 22:
+  Expect ':' between key and value within mapping". The asset failed to load, so Init registered
+  NOTHING and every spawn said "NOT registered" while LoadPrefabByGuid (a different path) still
+  loaded PlayersShip — exactly the contradictory console we saw. Unity's YAML accepts comments
+  only where a KEY is expected, never inside a list body. The comment block was REMOVED from the
+  .asset (all lessons live here in editor-actions.txt instead) and the asset rewritten cleanly:
+  24 rows, all GUIDs verified against .meta sidecars, all colorIDs distinct with alpha 255.
+  Teaching point: never put prose inside serialized files; a parse failure there is fatal and
+  silent-ish (one error line, then everything downstream looks like missing registrations).
+- FIXED 2026-12-07 round 3 (colorID packing audit): Unity packs Color32.rgba as r | g<<8 |
+  b<<16 | a<<24 (r = least-significant byte). Every asset row was decoded and compared against
+  the code's lookups: boss gold(255,215,0), explosion orangeRed(255,69,0), pickup spark
+  greenYellow(173,255,47), MG-pickup (0,229,0), ExtraLife hotPink(255,105,180), bomb
+  darkOrange(255,140,0) — all six now present exactly once; ReconcilePoolKeys also refreshes
+  weaponPickupKeys from the fresh asset. Teaching point: a "color key" is just an int — check
+  byte order before trusting any decimal in a YAML file.
+- [ ] If its Inspector shows old stale slots (Player Prefab, Pool Config…), that
+      means Unity kept serialized leftovers — press the little reset arrow at the
+      component's top-right corner context menu ("Reset") once. Harmless either
+      way: the code never reads those fields anymore.
+- NOTE 2026-12-01: an empty GameObject with ApplicationController IS optional.
+  Boot happens via [RuntimeInitializeOnLoadMethod] in ANY scene — if the object is
+  missing, SingletonMono auto-creates "(singleton) ApplicationController" at boot.
+  Keeping yours (named "ApplicationController") is nicer for debugging; just make
+  sure there is exactly ONE of it per scene (§singleton).
+- FIXED 2026-12-01: the quit-flag bug ("Instance 'ApplicationController' already
+  destroyed on application quit" + NullReferenceException at OnInit line 108, and
+  the same NRE when clicking New Game after Play stopped). In the Editor Unity
+  destroys DontDestroyOnLoad objects when Play ENDS — OnDestroy set the singleton
+  quit flag and it stayed set until a domain reload, so the next boot (or any UI
+  click) saw null. SingletonMono now clears the flag before every Play via its own
+  RuntimeInitializeOnLoadMethod; ApplicationController.OnInit uses CurrentSafe ??
+  Instance with a null guard; all UI button handlers use CurrentSafe?. so late
+  clicks are no-ops instead of NREs.
+- FIXED 2026-12-01 (FINAL quit-guard redesign — "after the first Play session it
+  errors out and does not go past the first menu"): clearing the flag on editor
+  events was a RACE we kept losing (every reset hook fired somewhere OnInit could
+  still miss), so the guard now has NO reset hook at all. It is raised ONLY by
+  OnApplicationQuit — Unity's documented real-quit signal, which does NOT fire when
+  Play stops or on domain reloads — and in the editor it is gated by
+  isEditorSessionEnding (set on ExitingPlayMode, cleared on EnteredEditMode), so
+  even clicking Quit cannot poison the NEXT Play. ApplicationController.OnInit also
+  stopped using CurrentSafe ?? Instance: BOTH refused to boot while the flag was
+  set, which is exactly why repeat Play died at "Boot skipped" with no UI past the
+  menu; a fresh BeforeSceneLoad hook means "new session started", so it now calls
+  Instance directly (the null branch survives only for a real quit race in builds).
+  Bonus fix: FindAnyObjectByType can hand back a destroyed-but-not-yet-removed
+  object (C# wrapper non-null, native side gone) and cache that corpse — SingletonMono
+  now enumerates FindObjectsByType and keeps only live objects. Teaching point: a
+  static guard with no reset is safe only when its RAISE SITE cannot fire in the
+  wrong context; pick the signal Unity guarantees (OnApplicationQuit ≠ Play-stop),
+  not the one that merely looks similar. UI button handlers keep CurrentSafe?. —
+  late clicks after Play stops must stay no-ops, but boot never asks for "safe".
+- FIXED 2026-12-01 (VERIFIED FINAL: guard reset moved to BeforeSceneLoad + two stale
+  -state bugs found by the verification pass). A subagent audit of the rewrite proved
+  this project runs with play-mode DOMAIN RELOAD DISABLED — ProjectSettings/
+  EditorSettings.asset lines 29-30: m_EnterPlayModeOptionsEnabled: 1,
+  m_EnterPlayModeOptions: 1 (bit 0 = disable domain reload). Statics AND serialized
+  fields therefore survive every Play session, so "quit out of Play mode" (Unity DOES
+  fire OnApplicationQuit there) left the guard raised with nothing to clear it → the
+  exact reported symptom. Now SingletonMono clears the guard from its own
+  [RuntimeInitializeOnLoadMethod(BeforeSceneLoad)] hook — the earliest code Unity runs
+  in a fresh session, strictly before OnInit and before any playModeStateChanged
+  event, so there is nothing live to resurrect mid-quit and no race left. The editor
+  gate stays for teardown protection; builds keep the permanent guard (no later
+  sessions exist after a real quit). Two more reload-off leaks fixed: (a) Init() used
+  a serialized `initialized` bool — a scene hub keeps it true across Plays, so boot
+  was skipped silently with ZERO errors ("no UI past menu"); Init now keys off the
+  runtime state Ui != null and the bool is gone. (b) Time.timeScale = 0 from a paused
+  session survived Play-stop; Init() now restores 1f or the next run boots frozen.
+  Teaching point: with reloads disabled, EVERY static/serialized field is cross-run
+  state — reset at boot or never trust it; and BeforeSceneLoad hooks are the only
+  guaranteed "session just started" moment in Unity's documented order.
+- FIXED 2026-12-01 (teardown NRE class, found by the same audit): pooled objects and
+  fire timers dereferenced ApplicationController.Instance.ObjectPool / AsyncRunner
+  .Instance WITHOUT null checks. Instance deliberately returns null once the quit
+  guard is raised — so a bullet returning to the pool or an enemy volley firing in
+  the teardown frame threw NullReferenceException instead of doing nothing. All such
+  call sites (Bullet, Enemy, BossEnemy, Obstacle, Collectable, WeaponPickup,
+  PlayerController) now use CurrentSafe?.ObjectPool / AsyncRunner.Current?.Run: a
+  null hub during teardown = silently skip the action, which is exactly correct for
+  dying objects. WaveManager keeps Instance — it only starts laps from user-driven
+  game flow, never from teardown. Teaching point: when an API's documented failure
+  mode is "returns null", every consumer must branch on null; `.` on a possibly-null
+  singleton turns a designed no-op into a crash. Grep the call sites of any accessor
+  that can return null — do not trust that callers "obviously" run only in play.
+
+## STEP 2 — Collider "Is Trigger" confirmation (already true in the YAML)
+We verified every interactive prefab's collider has m_IsTrigger: 1 written into
+its YAML: PlayersShip, all Enemies/ (Vulture, Falcon, Zigzag, Dropper, Tank,
+Boss, Obstacle), Bullets/ (PlayerBullet_MG/Laser/Spread + EnemyBulletBasic),
+Collectable/ (WeaponPickup_*, ExtraLife, BombPickup). Unity's import can rewrite
+colliders, so just eyeball ONE of them:
+- [ ] Open Assets/Prefabs/Enemies/EnemyVulture.prefab → collider "Is Trigger"
+      CHECKED. If it somehow came in unchecked, tick it and fix the others too.
+  WHY: SpaceObject collision routes through OnTriggerEnter2D — a solid collider
+  reports physics contact instead; code now also listens to OnCollisionEnter2D as
+  a safety net, but keeping every collider trigger is the clean design and avoids
+  ships physically bumping each other.
+
+## STEP 2b — IMPORTANT: pooled objects live under ONE node now
+In Play mode the Hierarchy shows a "PooledObjects" child of ApplicationController holding
+EVERY pooled instance (Enemies/PlayersShip/bullets/pickups "(Clone)"s, active or parked
+inactive). Created at boot by code (§2.5), so nothing is hand-placed in the scene.
+- FIXED 2026-12-01: instances used to sit loose at the scene root, where it was easy to
+  tick one active by hand. Enabling a parked clone skips Init/Rebirth — no weapon, no
+  movement, wrong visuals — which is exactly what produced the earlier "two player ships"
+  and "magenta blob" reports. Keep them as they are; the pool activates them itself.
+
+## STEP 3 — Weapon ScriptableObjects (quick sanity pass)
+The weapon SOs live in Assets/ScriptableObjects/Weapons/ (laser, MachineGun,
+Orbital, Plasma, Spread + the enemy ones). PlayersShip references them and so do
+the WeaponPickup_* prefabs — nothing to drag.
+- [ ] Open MachineGun.asset: Min Level 1, Max Level 5, baseDamage ~10. OK as-is.
+- [ ] "enemy bullet test.asset": fireInterval 1.6, maxLevel 1, baseDamage 10
+      (we set these; just confirm Unity shows the same values).
+
+## STEP 3b — PoolSpaceObjects asset (REWRITTEN 2026-12-01, EXPANDED 2026-12-01)
+Every colorID was rgba:0 in the first file we authored — nothing registered by color, so
+the wave spawner and all drops/effects were dead. The asset now has 24 rows with UNIQUE
+colors (verified programmatically): Player white; Vulture cornflower; Falcon olive; Zigzag
+magenta; Dropper orange; Tank seaGreen; Obstacle darkkhaki; Boss gold; bullets MG / Laser /
+Orbital / Plasma / Spread + EnemyBulletBasic + EnemyBullet_Spread (the missile the enemy
+weapon actually fires — it was MISSING from the pool, which flooded the Console with
+"Prefab 'EnemyBullet_Spread 1' is NOT registered"); pickups MG/ExtraLife/Bomb/Laser/
+Orbital/Plasma/Spread; EffectExplosion orangeRed; EffectPickup greenYellow.
+- FIXED 2026-12-01 (magenta blobs): two rows pointed at COLLECTABLE prefabs while carrying
+  the EXPLOSION / PICKUP-SPARK colors, so every death showed a pink pill instead of a fire
+  animation. The EffectExplosion and EffectPickup prefabs now own those colors. Effects are
+  also scaled to 0.5 — their X2 sprites are ~100px wide (≈1 world unit), which at scale 1
+  read as screen-covering blobs next to a 1-unit ship.
+- [ ] Select Assets/Resources/PoolSpaceObjects.asset → list shows 24 rows, no "Missing"
+      prefab slots. If you had added your own Player row manually, keep the file as-is
+      (it already contains PlayersShip) — no duplicate needed.
+- FIXED 2026-12-01 (ROOT fileIDs for Obstacle + Boss): those two prefabs have TWO
+  GameObjects — a root (script + collider + Rigidbody2D, fileID 8880836593133381193)
+  and a CHILD sprite node named after the Kenney art ("spaceMeteors_001_0" /
+  "spaceRockets_001_0"). An earlier fix pointed the pool rows at the CHILD ids, so
+  Unity resolved them to a sprite-only node → "[ObjectPool] Prefab 'spaceMeteors_001_0'
+  has no SpaceObject-derived component on its ROOT", registration aborted, and THAT is
+  also why orangeRed/gold/greenYellow/hotPink/darkOrange kept reporting "no prefab
+  registered for color" — the rows that died took their colors with them. Both rows now
+  use the root fileID. Teaching point: a prefab's pool key must be the GameObject whose
+  ROOT has the SpaceObject script; child nodes are invisible to ObjectPool.Register.
+
+## STEP 4 — UI prefab wiring check (5 views)
+Open Assets/Resources/UI.prefab. It has UIController + UiViewsList with 5 rows:
+MainMenu (layer 2), HUD (layer 0), PauseMenu (2), GameOver (2), Difficulty (2).
+- FIXED 2026-12-01: the MainMenu row pointed at a "UITesting" prefab (guid
+  4ee9578e…), so the start menu was NOT our UIView_MainMenu. The list now references
+  Assets/Prefabs/Resources/UIView_MainMenu.prefab — Logo + New Game + Quit buttons,
+  UiViewMainMenu wired by YAML. If you still see the old UITesting-looking menu,
+  reimport UI.prefab (right-click → Reimport).
+- FIXED 2026-12-01 (invisible UI bug): the root RectTransform of UI.prefab had
+  m_LocalScale {0,0,0} — a zero-scale canvas makes EVERY view invisible, which is
+  why the menu/HUD "was not there". Now {1,1,1}. Also UIView_HUD's Canvas now has
+  "Override Sorting" ON with Order 100, so HUD text draws ABOVE ship sprites
+  instead of being hidden behind them.
+- [ ] Confirm the UiViewsList "Views" list shows 5 entries, none "Missing".
+- [ ] Open UIView_HUD sub-prefab: children Weapon/Level/Health/Score/Lives/Bombs
+      texts + BossBar>BossHealthSlider exist; UiViewHud component fields all set.
+- [ ] Open UIView_Difficulty: 4 buttons + 2 sliders + preset label wired.
+If a field shows Missing, drag the matching child object into it (each field's
+tooltip says which). Nothing else should need touching — we wired them by YAML.
+- NOTE 2026-12-01: UiMainMenuButton is only a LABEL component (an enum field for
+  display); nothing listens to its ButtonType. The actual click wiring lives in the
+  view scripts (UiViewMainMenu/PauseMenu/GameOver/Difficulty add listeners to their
+  own Button fields in Awake). PauseMenu/GameOver labels were all "Quit" — corrected
+  to Resume/MainGame/Quit so the Inspector reads sensibly.
+
+## STEP 5 — Audio check (no wiring needed)
+AudioController plays everything from code: MenuIntro in menu, Track1 +
+BattleIntro in play, Jing3 on boss wave, Laser_Shoot_1 pitched for all SFX.
+- [ ] Optional: play test once and confirm music starts in the menu.
+
+## STEP 6 — Input Asset (already edited by us)
+Assets/Settings/InputSystem_Actions.inputactions now has Move/Fire/Bomb/Pause/
+WeaponSelect actions. InputController reads them by name.
+- FIXED 2026-12-01 (second pass): WeaponSelect is now THREE PLAIN bindings —
+  `<Keyboard>/digit1`, `digit2`, `digit3` — no composite at all. The previous
+  fix used the full-name composite path `OneModifier(<Keyboard>,<Button>)`, but
+  in Input System 1.20 OneModifierComposite is registered as an INTERACTION, not
+  a binding composite; referencing it as a path threw "has no public field called
+  '<Keyboard>'" at RuntimeInitialize. Plain bindings cannot break: each press
+  fires WeaponSelect.performed and ctx.control.name ("digit1"/"digit2"/"digit3")
+  tells InputController which weapon to pick. Same edit applied in the generated
+  wrapper Assets/Settings/InputSystem_Actions.cs so both files agree.
+- [ ] Do NOT press the "+" / auto-regenerate button on the .inputactions asset in
+      the editor; if Unity regenerates Assets/Settings/InputSystem_Actions.cs,
+      custom actions (Pause/Bomb/WeaponSelect) could vanish from the wrapper —
+      report that if it happens.
+
+## STEP 7 — Play-mode test matrix (the real verification)
+Press Play from ANY scene (§2.5 — boot happens via RuntimeInitializeOnLoad):
+- NOTE 2026-12-01: the flow is Main menu → click "New Game" → DIFFICULTY view opens
+  → pick Easy/Normal/Hard (or tweak sliders) → click "Start". The ship only spawns
+  and waves only begin at that Start click — nothing appears while you sit on the
+  menu. If a click does nothing, make sure the Game view has focus (click inside it
+  once) so EventSystem raycasts register.
+- Console lines to EXPECT (they are proof each subsystem came up; report any MISSING
+  one or any red line instead):
+    "[ApplicationController] Wave pipeline built (camera + pool config ready)."
+        at boot — camera + PoolSpaceObjects found, spawner can run.
+    "[ApplicationController] Player spawned at (x, y, 0)" — the Start click worked.
+    "[ApplicationController] Waves started: lap 1, N waves before the boss."
+        If instead: "Waves NOT started (waveManager missing or no settings)." → report.
+    Yellow "[EnemyWavePlayer] No pool prefab registered for ColorID …" = a wave grid
+    cell uses a color with no PoolSpaceObjects row; should not appear now — report it
+    with the color values if it does.
+- NOTE 2026-12-01 (expected yellow warning, NOT a bug):
+    "[Enemy] 'EnemyDropper(Clone)' has no weapon assigned — it will not fire."
+  EnemyTank and EnemyDropper intentionally have weapon = None: the Dropper's job is
+  dropping pickups, the Tank is a ramming brute. The line is Enemy.StartFiring being
+  honest about it; enemies with weapons (Vulture/Falcon/Zigzag/Boss) never log it.
+- NOTE 2026-12-01 (red spam fixed): "Prefab 'EnemyBullet_Spread 1' is NOT registered"
+  came from every enemy shot — the weapon SO points at that prefab but the pool asset
+  had no row for it. Now pooled; enemy bullets fly again. If ANY bullet logs
+  "has no SOMovementParameters assigned", report which prefab.
+- NOTE 2026-12-01 (camera fallback): if a scene has NO camera, boot builds the wave
+  pipeline anyway using a hub-owned orthographic fallback camera (§2.5). Main.unity
+  HAS its Main Camera, so this never triggers there — it only saves other scenes.
+- FIXED 2026-12-01 (falcon "infinite bullet wall"): FalconMovement.asset had speed: 0,
+  and MoveToTarget divides distance by speed → travelTime = ∞ → the falcon NEVER moved,
+  so its bullets kept flying down forever from off-screen. Now pattern Target, speed 4,
+  hover offset y:-6 (a shooting hover point). Teaching point: a division-by-zero in DATA
+  is invisible until something stops moving — check SO numbers when behavior is static.
+- FIXED 2026-12-01 (droppers/obstacles are decoration): their child sprite renderers had
+  m_Size {3.42, 3.01} / {4.27, 4.54} while the real X2 sprites are ~1 unit — so they drew
+  as giant blobs and their collider matched the blob. All enemy/obstacle m_Size values now
+  match real sprite world sizes (Vulture/Falcon/Zigzag 1.4x1.2, Tank/Dropper 1.6x1.4,
+  Obstacle 2.2x2.3, Boss 2.4x3.0). Bullets and pickups were already correct.
+- FIXED 2026-12-01 (off-screen recycling = memory hygiene): Enemy.UpdateDespawn +
+  Obstacle's own check recycle anything that drifts fully below the camera bottom
+  (margin = CameraHelper.GetDespawnMarginBelow + sprite height). Spawns stay just above
+  the top edge. Recycling is NOT death: no score, no drop, no explosion. The Boss never
+  self-recycles (it hovers on screen). Teaching point: pooled objects must RETURN or the
+  pool grows forever — an inactive clone still costs memory and hierarchy size.
+- TUNED 2026-12-01 (difficulty breathing room): WaveSequence defaultRowInterval 0.5→1.0s,
+  Normal density halved (3→2 enemies/row), Easy 1/row with ×1.5 row pacing, Hard 4/row at
+  ×0.75. WaveManager.PacingForPreset multiplies the asset default per preset; lap ramp on top.
+- NOTE 2026-12-01 (magenta/invisible ships fixed): EnemyZigzag/Dropper/Tank carried
+  their visible sprite on a CHILD whose Transform had a squashed scale (z ≈ 0.5), and
+  the root SpriteRenderer was disabled with no material. The child scales are now
+  {1,1,1} (root keeps its size scale) and spawn sizing uses CameraHelper.FindSprite,
+  which prefers whichever renderer actually has a sprite.
+- FIXED 2026-12-01 (POOL GET NOW RE-ENABLES SPRITES — your "ship vanished, collision
+  off, no pickups" report): SpaceObject.Init() re-enables every SpriteRenderer in the
+  instance's subtree on pool Get. The respawn blink coroutine switches shipSprite.enabled
+  on/off; if a second death landed mid-blink (or EndRun parked the ship while off), the
+  pooled clone went back to the queue INVISIBLE and its next Get showed an invisible but
+  colliding ship. Init owning visibility = one rule for ship/enemies/pickups/effects (§2.7).
+- FIXED 2026-12-01 (dead ship could bank pickups): Collectable.OnCollision now checks
+  IsAlive on the player before applying the gain, and Collect() Deactivate()s before the
+  pool Return — a pickup collected mid-death no longer silently upgrades a dead ship.
+- FIXED 2026-12-01 (explosion/pickup spark visibility): ShowEffect now explicitly enables
+  the renderer CameraHelper.FindSprite finds (the child "AnimatorFrames" node; the root
+  renderer is a placeholder). Belt-and-braces with the Init() rule above.
+- FIXED 2026-12-01 (player collider matched the sprite): PlayersShip BoxCollider2D was
+  m_Size {1,1} while its sprite is {0.56,0.49} — a hitbox nearly twice the drawn ship.
+  Collider now equals the sprite size. Same normalization already applied to all enemies.
+- FIXED 2026-12-01 (Tank child renderer): the Tank's visible child sprite had m_Size {1,1};
+  set to {1.6,1.4} like its collider and root renderer.
+- FIXED 2026-12-01 (UI scaling, "UI still does not show up"): verified by YAML audit that
+  Resources/UI.prefab's CanvasScaler is m_UiScaleMode: 1 = ScaleWithScreenSize, reference
+  1920x1080, match 1 — the canvas scales itself to whatever Game-view resolution you run.
+  Root RectTransform scale {1,1,1}, render mode Screen Space Overlay, GraphicRaycaster on
+  the canvas, layer 5 (UI), all three roots (RootHUD/RootContextMenu/RootFullScreen)
+  stretch anchors with zero offsets. Main.unity contains NO Canvas at all — by design: the
+  boot instantiates UI from Resources (§2.8), so a second hand-made canvas in the scene is
+  not wanted. UITesting.unity's own demo Canvas was still Constant Pixel Size at 800x600;
+  it now matches the prefab (ScaleWithScreenSize 1920x1080 match 1) so both scenes show
+  identical scaling. If UI is STILL invisible after a clean reimport: check the Game view's
+  resolution dropdown — at very small resolutions height-match shrinks everything; report
+  the resolution you test at.
+- FIXED 2026-12-01 (UI audit verdict, three code bugs behind "no UI"): a full read-only
+  audit of the boot chain found (a) UIController.ShowUiView NEVER called view.Show() —
+  it only hid the OTHER views; visibility depended on every caller remembering ".Show()",
+  and one forgotten call = invisible screen with zero errors. ShowUiView now activates the
+  view itself (UIController owns view visibility, §2.7); existing .Show() chains stay
+  valid because Show() is idempotent. (b) UiViewMainMenu.Awake called button listeners
+  UNGUARDED — if a Button ref were ever cleared in the editor the NRE would abort
+  UIController.Init's ForEach and silently skip ALL remaining view rows; now guarded +
+  LogError like the other views. (c) map.unity has NO EventSystem, so buttons there do
+  nothing; §2.5 forbids functional scene dependencies, so boot now creates an
+  EventSystem + InputSystemUIInputModule if EventSystem.current is null (scene ones are
+  left alone). Teaching point: Screen Space Overlay UI renders regardless of cameras —
+  "invisible UI" almost always means not-instantiated, inactive, or unparented-outside-
+  canvas; trace the boot log lines in order before touching any RectTransform.
+- FIXED 2026-12-07 ("There are 2 event systems in the scene", spammed 1000+ times):
+  that boot-created EventSystem is a CHILD of the DontDestroyOnLoad hub, so it rode
+  through scene transitions while the incoming scene brought its own — uGUI's
+  EventSystem.Update logs the duplicate warning once PER FRAME. ApplicationController
+  now OWNS the EventSystem concept: EnsureEventSystem() keeps a reference to ours,
+  adopts/keeps exactly one, destroys any extras, recreates only when ours died with
+  the old scene. Init calls it directly; OnEnable defers by one frame (see the
+  timing fix above — that deferral is what actually stopped the spam). Teaching
+  point: DontDestroyOnLoad is contagious — everything a surviving hub instantiates
+  survives too, so single-instance infrastructure (EventSystem!) needs ownership +
+  a lifecycle re-check, not a one-time boot if.
+- CRITICAL TESTING RULE 2026-12-01 (why your console still showed colors we HAD registered):
+  Unity loads assets as they were at the LAST import. If Play was running while files changed
+  on disk, that session ran against STALE data — exactly what produced "No prefab registered
+  for color RGBA(255,69,0…)" spam although orangeRed/greenYellow/gold/hotPink ARE rows in
+  PoolSpaceObjects.asset. Protocol: STOP Play → click the Unity window (or Ctrl+R to force a
+  reimport) → wait until the compile spinner finishes → THEN Play. A console line whose text
+  matches current code but contradicts current assets = stale import, not a bug.
+- NOTE 2026-12-01 (double player ship fixed): SpaceObject has BOTH OnTriggerEnter2D
+  and OnCollisionEnter2D adapters, so one overlap could kill twice → two respawns.
+  HandlePlayerDied now bails when the player is already dead, Bullet deactivates
+  before returning to the pool, and the respawn coroutine aborts if the run ended.
+- [ ] Main menu visible at boot; pick Easy/Normal/Hard + sliders; Start spawns
+      the ship bottom-center and waves begin after ~3s. If the menu is STILL missing
+      after a clean reimport, paste ALL boot-time console lines (red AND yellow) plus
+      say whether a "UI" GameObject appears in the Hierarchy during Play — that trio
+      pins down instantiate vs activate vs render in one report.
+- [ ] Vulture/Falcon/Zigzag/Dropper/Tank/Obstacle all appear (pool colors).
+- [ ] Row spacing: enemies in one row enter as a spread formation, at least ~1.2
+      world units apart (EnemyWavePlayer.MinSpawnSpacing), never one clump. If the
+      pace still feels too fast on Hard, say so — we raise DefaultRowInterval in
+      Assets/ScriptableObjects/SOWaveSequence.asset (data change, no code).
+- [ ] HUD visible: weapon top-left, health top-right, score/lives/bombs along the
+      top. If HUD text is STILL missing after the scale fix, report it — next suspect
+      is a second Canvas or camera stacking, and we will inspect UiViewHud.Show().
+- [ ] Same weapon pickup levels up; different pickup switches, keeps level.
+      NOTE 2026-12-01: weapon drops now pick a RANDOM WeaponPickup prefab from the
+      pool asset (MG/Laser/Orbital/Plasma/Spread rows). The old cyan color key was
+      never a pool row, so every weapon drop logged "[ObjectPool] No prefab
+      registered for color". Fixed in ApplicationController (weaponPickupKeys built
+      once at boot from the asset; §2.6 + §2.8 — which weapons drop is data, not code).
+- [ ] ExtraLife (pink) +1 life at pickup; BombPickup (orange) +1 bomb; B fires
+      bomb: obstacles vanish, enemies take 250.
+- [ ] Death → respawn bottom-center with 1.5s grace; weapon resets to MG Lv1.
+      NOTE 2026-12-01: during the grace window the ship BLINKS and shots pass through it;
+      pickups touched while dead are ignored (not banked). If the ship ever "vanishes but
+      still blocks bullets", that was the stale-pool-visual bug fixed in Init() above —
+      report it again only after a clean reimport run.
+- [ ] Wave 7 = boss (gold): entry dive, then traverse + volleys; HP bar top.
+- [ ] Lap 2 starts faster; Pause (P/Esc) shows menu; Game Over shows score+lap.
+
+## STEP 8 — Only if STEP 7 throws console errors
+Report the exact red error line. Common suspects we can fix in code:
+a missing guid row in PoolSpaceObjects, or a view field left unset in STEP 4.
+
+===========================================================================
+NOTHING ELSE TO DO IN THE EDITOR. Everything else (pool rows, movement SOs,
+enemy/boss/obstacle/pickup/effect prefabs, HUD texts, boss bar, difficulty
+menu, pause + game-over views) was authored directly as YAML text files.
+===========================================================================

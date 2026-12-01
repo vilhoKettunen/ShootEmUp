@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.Audio;
@@ -85,7 +85,9 @@ public class AudioController : SingletonMono<AudioController>
     /// <param name="pitch">Optional pitch.</param>
     public void PlaySoundEffect(string soundEffectClipName, float sourceVolume = 1f, float pitch = 1f)
     {
-        AudioClip clip = fxPlayList.Tracks.FirstOrDefault(matchingClip => matchingClip.Name == soundEffectClipName).MusicClip;
+        // FirstOrDefault: a missing name must warn, not NRE on the .MusicClip deref.
+        MusicTrack track = fxPlayList.Tracks.FirstOrDefault(matchingClip => matchingClip.Name == soundEffectClipName);
+        AudioClip clip = track != null ? track.MusicClip : null;
 
         if (clip != null)
             PlaySoundEffect(clip, sourceVolume, pitch);

@@ -1,6 +1,7 @@
-﻿# Task 5 — Collisions & Their Handling (by Types) · Code Changes & Why
+# Task 5 — Collisions & Their Handling (by Types) · Code Changes & Why
 
-> The "what changes and why" view. STATUS: DESIGN STAGE (code NOT yet written).
+> The "what changes and why" view. STATUS: ✅ IMPLEMENTED (design-stage text kept for the
+> review; snippets match the final code closely — see task-08..11 docs for later evolution).
 > Task 5 is the LAST major addition before the autumn break: after it, the game has
 > its base architecture + core mechanics (partly still test versions). Work
 > dev-actions.txt top to bottom and answer its Open Questions (Q-T5-1 … Q-T5-5).
@@ -34,14 +35,20 @@ EXISTING `OnCollision` overrides. That keeps rule §2.2 (one collision pipeline)
 is preserved 1:1; only WHERE the code lives matches our established design.
 
 ```
-Unity trigger event
-   → SpaceObject.OnTriggerEnter2D (the ONLY Unity adapter; active-guard)
+Unity trigger event (or physics contact)
+   → SpaceObject.OnTriggerEnter2D / OnCollisionEnter2D (the ONLY adapters; active-guard)
         → SpaceObject.OnCollision(other)   [virtual]
              → Bullet.OnCollision   → owner/damage type-check → Return to pool
              → PlayerController.OnCollision → Collectable / Enemy / Obstacle
              → Enemy.OnCollision   → (lets the bullet handle its side)
              → Collectable.OnCollision → player.Collect(this)
 ```
+
+LATER HARDENING (final pass): OnTriggerEnter2D fires only when BOTH colliders are
+triggers, so SpaceObject now ALSO implements OnCollisionEnter2D with identical guards
+handing over to the same virtual hook. Every interactive prefab keeps Is Trigger ON
+(written in YAML), so the trigger path is the normal one; the contact twin is the
+safety net if Unity ever imports a collider as solid.
 
 ## 2. SpaceObject gains `IsAlive` + `Die()` (the shared death hook)
 

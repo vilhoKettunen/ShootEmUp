@@ -1,0 +1,78 @@
+===========================================================================
+FINAL CHECKLIST — ordered execution + verification (tick as done)
+Companion to FINAL-PLAN-and-CHECKLIST.txt. Order confirmed in grill: fix -> loop/state -> waves ->
+enemies+obstacle -> drops/bombs/reset -> boss -> polish -> build/submission.
+===========================================================================
+
+STEP 1 · HARDENING (no features depend on broken wiring) — ✅ DONE (code+YAML pass)
+[x] Enemy prefab colliders: IsTrigger ON — written as m_IsTrigger: 1 in EVERY interactive prefab
+[x] Delete Assets/Prefabs/Enemies/GameObject.prefab + its PoolSpaceObjects row (malformed root)
+[x] Delete duplicate EnemyBulletBasic pool row (guid 365f3ab1 listed twice)
+[x] Bullet.cs: cache SpriteRenderer + Camera once (Awake); remove per-frame GetComponent/Camera.main (:163-164)
+[x] WeaponPickup.cs: remove both FindObjectOfType calls (:53,:90); static PlayerController snapshots instead
+[x] Delete TestDummy.cs + prefab + pool row + HUD health push (UI leak in enemy code, §2.7)
+[x] Verify: Roslyn compile check 0 errors; contact damage wired (SpaceObject trigger+contact adapters)
+
+STEP 2 · INPUT + EVENTS + STATE (task-10 folder docs) — ✅ DONE (code pass)
+[x] Input Actions asset: Pause(ESC), Bomb(B), WeaponSelect(1/2/3); wrapper .cs extended by hand
+[x] NEW InputController.cs (teacher's shape + OnWeaponSelect/OnBombPressed; wires in OnEnable/OnDisable)
+[x] PlayerController: input/audio/HUD calls removed; static events added; invulnerability flag
+[x] ApplicationController: state fields + event subscriptions (+ OnDestroy symmetry) + StartNewGame /
+      ResumeGame / ReturnToMenu / GameOver / SpawnPlayerFromPoolAtBottomCenter (pool royalBlue, 1s)
+[x] Delete test scaffolding block (:30-50,:129-160,:180-225)
+[x] ExtraLife.cs + BombPickup.cs prefabs + pool rows + colorIDs
+[ ] Verify: ESC pause/resume; death -> lives-- -> respawn with weapon reset; 0 lives -> Game Over view;
+      boot from map.unity error-free (§2.5 check)
+
+STEP 3 · WAVE SYSTEM (task-08 folder docs — review centerpiece) — ✅ DONE (code+assets)
+[x] PoolEntry.ColorID + assign distinct non-black colorIDs to ALL pool rows
+[x] EnemyWave.cs + SOWaveSequence.cs + Resources/WaveSequence.asset
+[x] EnemyWavePlayer.cs + WaveManager.cs (teacher pipeline + token + lap ramp)
+[x] WaveGenerator.cs (seeded weighted grid -> Texture2D; boss texture fixed)
+[x] UiViewDifficulty view + prefab + UiViewsList entry; StartNewGame(settings) wiring
+[ ] Verify: Easy/Normal/Hard spawn visibly differently; wave 7 = boss; lap 2 faster; StopWaves leaves zero
+      active objects (ReturnAll); same seed reproduces same wave
+
+STEP 4 · ENEMY ROSTER + OBSTACLE (task-11 folder docs) — ✅ DONE (code+assets)
+[x] Enemy.cs: OnEnemyDied event, score/contactDamage fields, SpeedScale
+[x] EnemyZigzag.cs, EnemyDropper.cs; Falcon aim override; Tank = data-only class (stats only)
+[x] Prefabs + movement SOs + pool rows/colorIDs for Tank/Zigzag/Dropper/Obstacle
+[x] Obstacle bullet-blocking both directions in Bullet.OnCollision; contact damage from prefab data
+[ ] Verify: 5 types visibly differ (path / speed / shot direction / shots-to-kill)
+
+STEP 5 · POWER-UPS + BOMBS + DEATH LOOP (task-10/11 docs) — ✅ DONE (code pass)
+[x] Drop rolls in HandleEnemyDied (guaranteed Dropper / 15% weapon / <20% life / <28% bomb)
+[x] PlayerController.Collect applies payloads: same type level up, different switch keeps level
+[x] Bomb handler: Bombs--, screen damage 250 + Obstacle Die(), 1.5s invuln; HUD bomb count
+[x] Weapon SO retune (MG/Laser/Spread active) + Spread fan in FireCurrentWeapon; default = MG
+[ ] Verify: pickup rule matrix (same/different x level); bomb clears screen; death resets MG lvl1
+
+STEP 6 · BOSS (task-11 folder docs) — ✅ DONE (code+prefab)
+[x] BossEnemy.cs (phase logic, overrides Move/firing/TakeDamage, token firing)
+[x] Boss.prefab + weapon SO refs + pool row (gold colorID) + boss wave in generator
+[x] Boss HP bar on HUD (shown only while boss alive; AC subscribes once per pooled instance)
+[ ] Verify: phase switch at half HP; kill -> 2000 pts -> lap ramps -> boss reappears full HP
+
+STEP 7 · POLISH (task-09 folder docs) — ✅ DONE (code+prefabs)
+[x] EffectExplosion + EffectPickup prefabs, pool rows, ShowEffect wiring (delegate returns to pool)
+[x] Audio routing via events; pitch-shifted shoot SFX per weapon; music Track1/MenuIntro start points
+[x] Scrolling starfield in Main scene (decorative only)
+[ ] Verify: pool leak check after 100 kills; music transitions menu<->game
+
+STEP 8 · BUILD + SUBMISSION (deadlines!)
+[ ] Full play-mode matrix (each task doc has its own test list)
+[ ] Windows build smoke test (30s+ of play, console clean) — reuse for any video submission
+[ ] Zip Assets/Scripts WITH subfolders -> Kettunen_Vilho_shootemup.zip (due Sun 13 Dec 2026 00.00, Learni)
+[ ] Co-compile meaningful sources into ONE PDF (main.md submission rule)
+[ ] Code review prep: read CODE-REVIEW-PREP.txt, rehearse the 5-min script twice with timer
+
+===========================================================================
+GLOBAL VERIFICATION RULES (re-check after every step)
+- No tags anywhere (§2.3): grep CompareTag/tag strings stays empty
+- No per-frame GetComponent/Find/FindObjectOfType/Camera.main in Update paths (§2.6)
+- One custom script per interactive prefab, always on ROOT (§2.2)
+- Controllers keep names; no input/audio/UI/game-state leaks (§2.1/§2.7): PlayerController has zero
+  InputSystem_Actions/AudioController/UiView references
+- Game boots error-free from ANY scene incl. empty map.unity (§2.5)
+- Inspector stays minimal: only justified [SerializeField] (prefab/SO refs assigned once) (§2.8)
+===========================================================================

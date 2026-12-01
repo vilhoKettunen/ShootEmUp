@@ -1,0 +1,56 @@
+===========================================================================
+TASK 10 — Events, InputController, game state · Code changes & why (§2.x refs)
+===========================================================================
+
+1. NEW InputController : SingletonMono<InputController> (teacher's class verbatim + 2 events)
+   - Owns InputSystem_Actions instance; subscribes Move/Attack/Pause callbacks in Start; exposes events
+     OnMove/OnFireDown/OnPausePressed (+ OnWeaponSelect(int), OnBombPressed for our bomb/dev keys);
+     SetGameplayInput(bool) enables/disables Move+Attack and zeroes movement on disable; OnDestroy
+     Disable()+Dispose().
+   WHY §2.1: the course names this class — it must exist, keep its name, and own ALL input. §2.7: pause/
+   fire/move decisions become centralized; PlayerController becomes a pure game-object behavior class.
+
+2. InputSystem_Actions asset: Pause(ESC), Bomb(B), WeaponSelect(1/2/3)
+   - Edited ONLY through the Input Actions editor window (the .cs is Unity-generated). WHY: generated file
+     per AGENTS.md code map; hand-editing gets overwritten and breaks the asset pairing.
+
+3. PlayerController changes
+   - Delete controls field + subscriptions (:42,:66-85) -> subscribe InputController events (teacher's
+     exact lambda pattern). Delete HandleTestHooks keyboard block (:255-271) -> OnWeaponSelect handler.
+   - Delete AudioController call (:179) and UiViewHud calls (:216,:245): firing raises OnPlayerFired,
+     weapon/health changes raise OnWeaponChanged/OnPlayerHealthChanged — ApplicationController routes to
+     audio/HUD. WHY §2.7: closes the two leaks flagged since task-01 (input + audio) and keeps UI writes
+     out of game objects.
+   - Static events per 10.md: PlayerDiedHandler(Vector3), HealthHandler(int,int), WeaponChangedHandler(Weapon).
+     Die() invokes OnPlayerDied(transform.position) then stops movement/firing; TakeDamage clamps + invokes
+     health event; invulnerability flag checked in TakeDamage (respawn grace 1.5s, blink in Update).
+
+4. ApplicationController = the state machine (teacher's shape)
+   - Fields: TotalScore, const StartLives=3, const MaxLives=5, isPaused, Lives {get;private set;}, Bombs.
+   - Init(): load pool + wave sequence assets, construct WaveManager/EnemyWavePlayer, subscribe all four
+     static events; OnDestroy(): unsubscribe all (+ OnPausePressed) — the mandatory += / -= symmetry even
+     for a singleton (prevents double-subscription across scene reloads and leaks).
+   - StartNewGame(settings): reset state, HUD push, SetGameplayInput(true), SpawnNewPlayer() async 1s via
+     pool color royalBlue, waveManager.StartWaves(), subscribe OnPausePressed += TogglePauseGame.
+   - PlayerController_OnPlayerDied: ShowEffect; if Lives > 0 { Lives--; respawn } else GameOver(). Teacher's
+     snippet decrements AFTER the check (off-by-one: dies at 0 lives having spent 4) — we decrement before
+     and can explain the fix in review.
+   - TogglePauseGame: timeScale 0/1 + SetGameplayInput(!paused) + pause view show/hide. ReturnToMainMenu:
+     StopWaves (token cancel!), timeScale=1, input off, ObjectPool.ReturnAll(), menu view. GameOver: game
+     over view + final score + unsubscribe pause listener.
+   - WHY §2.7/§2.1: game state belongs to ApplicationController — the teacher's 10.md text says no separate
+     state script is needed because states are few; pause is just a bool here.
+
+5. ExtraLife.cs / BombPickup.cs (: Collectable)
+   - Payload marker classes with data fields; PlayerController.Collect() branches by TYPE (is WeaponPickup /
+     is ExtraLife / is BombPickup). WHY §2.3: payload identity by C# type, not tags; §2.2 one script per prefab.
+
+6. Collect payload application in PlayerController.Collect (:331)
+   - Same weapon spec asset -> IncreaseLevel(); different -> SetWeapon(spec) keeping global currentLevel;
+     ExtraLife -> ApplicationController.AddLives(1) (clamped MaxLives); BombPickup -> AddBomb(1) (max 5).
+   - Death reset: ResetObject()/Init() restore defaultWeapon spec + level 1 + HP 50 — satisfies main.md
+     "kuolema tiputtaa aseen aloitustyyppiin ja tehoon".
+
+7. Test scaffolding deletion (:30-50, :129-160, :180-225, debugText, enableTestSpawns) + TestDummy.cs/prefab
+   - WHY §2.8 (17 serialized fields is exactly what the rule fights) and §2.7 (TestDummy wrote to HUD from
+     enemy code). Waves + pooled player replace every test spawn.

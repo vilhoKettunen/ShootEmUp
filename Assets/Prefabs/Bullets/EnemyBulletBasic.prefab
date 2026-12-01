@@ -181,4 +181,4 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Bullet
   movementParameters: {fileID: 11400000, guid: fcba76e5ed82666418870bba6f72d94e, type: 2}
-  defaultDamage: 1
+  defaultDamage: 10

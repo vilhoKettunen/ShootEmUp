@@ -182,3 +182,35 @@ AVOID (anti-goals):
 - "Plain C#" for ObjectPool/PoolEntry = no MonoBehaviour, no Unity lifecycle.
 - The pooled prefabs are our current roster (Vulture/Falcon/TestDummy/Bullet) + the
   new EnemyBulletBasic (Task 5), not the brief's example names (StraightJet/SineCopter).
+
+## Update 2026-12-07 — pool asset GUID repair (play-test fix round)
+- [x] Root cause of "No prefab registered for color RGBA(255,69,0…)" found WITHOUT
+      play-testing: Assets/Resources/PoolSpaceObjects.asset rows carried hand-invented
+      prefab GUIDs with no matching .meta → Unity resolved them to null at load and
+      Register() silently skipped those rows.
+- [x] All 24 rows re-pointed to real guids copied from each prefab's .meta sidecar;
+      fileIDs set to the ROOT GameObject anchor of each prefab YAML.
+- [x] Independent audit subagent verified all 24 rows + every script/SO/sprite/material
+      guid in the project: zero dangling references remain.
+- [ ] Play-test again: boot should show NO null-pool-row errors and explosions,
+      pickup sparks, bomb pickups all spawn (see editor-actions.txt STEP 7).
+
+## Update 2026-12-07 round 2 — pool INSTANCE keys self-heal at Start
+- [x] New console evidence: boot registered fine, yet Start logged "Prefab 'PlayersShip'
+      is NOT registered" and the wave task threw "needs … at least one spawn type".
+- [x] Cause: pool dictionary keys are prefab GameObject INSTANCES; with domain reload off,
+      an asset reimport between boot and Start swaps those objects → cached keys stale.
+- [x] Fix: ReconcilePoolKeys() in ApplicationController (runs at StartNewGame + on spawn
+      failure): reloads the data asset, registers foreign rows via new ObjectPool.IsRegistered,
+      adopts live instances as playerPrefab. Harness compiles 0 errors.
+- [ ] Play-test: menu → difficulty → Start must show ship + waves; no NOT-registered error.
+
+## Update 2026-12-07 round 3 — the pool asset itself was UNPARSEABLE (my comment block)
+- [x] Console: "Unable to parse file Assets/Resources/PoolSpaceObjects.asset: Parser Failure
+      at line 22" — comments inside a serialized list body are illegal in Unity YAML. The whole
+      asset failed to load → nothing registered → every spawn said NOT registered.
+- [x] Fix: comment block removed from the .asset (lessons moved to editor-actions.txt); asset
+      rewritten clean: 24 rows, GUIDs verified against .meta, colorIDs distinct, alpha 255, and
+      all six code lookup colors present (boss/explosion/spark/MG-pickup/ExtraLife/bomb).
+- [x] ReconcilePoolKeys now also refreshes weaponPickupKeys from the fresh asset. Harness 0 errors.
+- [ ] Play-test: boot must show NO parse error; Start must spawn ship + waves cleanly.

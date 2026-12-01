@@ -1,0 +1,40 @@
+===========================================================================
+TASK 9 — Effects, views, audio/VFX · Code changes & why (rule refs §2.x)
+===========================================================================
+
+1. ShowEffect(Color32 colorID, Vector3 position) in ApplicationController
+   - GetSpaceObjectOfColor<Effect>(color) -> set position -> SpriteAnimator.Play(true, null, Return-callback).
+   WHY §2.7: death/pickup VFX is game-state glue — the controller that already listens to OnEnemyDied /
+   OnPlayerDied triggers it. Enemy/Collectable stay free of effect code (no leak). The lambda callback is
+   the teacher's delegate pattern (§9.md): SimpleSpriteAnimator never knows about pools; the caller decides
+   what happens after the animation via an Action.
+
+2. Effect : SpaceObject (exists) + explosion/sparkle prefabs
+   WHY: effects are pooled objects with lifecycle hooks like everything else — one script on root (§2.2),
+   SimpleSpriteAnimator as a CHILD component (built-in-ish helper, allowed; Effect caches it in Awake §2.6).
+
+3. AudioController.PlaySoundEffect(clip, pitch) overload + music start points
+   - Pitch-shift Laser_Shoot_1 per weapon (MG 1.0 / Laser 0.75 / Spread 1.15); PlayMusic("Track1") on New
+     Game, "MenuIntro" on menu — ALL called from ApplicationController event handlers only.
+   WHY §2.1/§2.7: AudioController keeps its name+role; audio logic does not leak into PlayerController
+   (the old direct call at PlayerController.cs:179 is deleted in task 10). Mixing/music cross-fade stays
+   inside AudioController where it already lives.
+
+4. UiViewHud extension (score "0000000", LivesParent, bombs, wave text, HP number, boss bar)
+   - Teacher's UpdateScore/UpdateLives shapes verbatim; TextWave hidden in Awake like his example.
+   WHY push-only: game code -> controller handlers -> HUD method calls. HUD never polls game state (§2.6
+   rationale: no per-frame lookups) and game objects never touch UI (fixes the TestDummy leak by deleting it).
+
+5. UiViewPauseMenu / UiViewGameOver (: UiView)
+   - Buttons wired in Awake via onClick.AddListener; handlers Hide() then call ApplicationController
+     (TogglePauseGame / ReturnToMainMenu / Retry). GameOver shows final score with its own method per 10.md.
+   WHY §2.7: views own only presentation + button plumbing; state transitions live in the controller.
+
+6. ScrollingBackground MonoBehaviour in the scene (decorative)
+   WHY §2.5 explicitly allows scripted decorative scene content — the rule is that NO FUNCTIONAL part may
+   depend on scene scripts. The starfield does not affect gameplay; deleting it changes nothing functional.
+
+7. No victory view (confirmed decision)
+   WHY documented: endless-harder loop follows main.md literally; grading note says simple+justified beats
+   feature count, so we skip the extra view rather than build an unused one. Difficulty menu is our own
+   added view instead (task 8 doc).

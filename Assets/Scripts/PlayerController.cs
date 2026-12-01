@@ -1,23 +1,28 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 /// <summary>
 /// The player ship. A SpaceObject that can be damaged, and that owns the
 /// weapon state + firing timing for the player.
 ///
-/// Responsibilities (kept separated on purpose):
-///   - INPUT: move + fire (reads the new Input System actions).
-///   - WEAPON STATE: the current weapon (SOWeaponSpecs) + a GLOBAL weapon
-///     level that persists across weapon switches.
+/// Responsibilities (§2.7 — kept separated on purpose):
+///   - MOVEMENT from input EVENTS (OnMove / OnFireDown raised by InputController).
+///     PlayerController never touches InputSystem_Actions itself (§2.1: input
+///     handling does not leak here).
+///   - WEAPON STATE: the current weapon (SOWeaponSpecs) + a GLOBAL weapon level
+///     that persists across weapon switches. Weapon pickups apply their payload
+///     through Collect().
 ///   - FIRING TIMING: the player owns the fire timer — the weapon data asset
 ///     only supplies the interval number.
-///   - OWN HIT RESPONSE: TakeDamage (via IDamageable) + Collect (collectable
-///     hook) + OnCollision (what touching each object type means for the player).
+///   - OWN HIT RESPONSE: TakeDamage (via IDamageable) + Collect + OnCollision
+///     (what touching each object type means for the player).
 ///
-/// Test hooks (removable later):
-///   [1..5]  switch weapon (by index in the WeaponSpecs list)
-///   E       level up    Q       level down
+/// What lives ELSEWHERE on purpose (§2.7):
+///   audio      → AudioController (player raises OnShotFired, AC plays it)
+///   HUD        → UiViewHud (player raises events, the view listens)
+///   game state → ApplicationController (lives/bombs/score/respawn; player
+///                raises OnPlayerDied and goes quiet until Rebirth())
 /// </summary>
 public class PlayerController : SpaceObject, IDamageable
 {
@@ -25,27 +30,22 @@ public class PlayerController : SpaceObject, IDamageable
     [SerializeField] private float moveSpeed = 8f;
 
     [Header("Weapon")]
-    [Tooltip("The weapon the player starts with (e.g. MachineGunWeaponSpecs).")]
+    [Tooltip("The weapon the player starts with (e.g. MachineGun).")]
     [SerializeField] private SOWeaponSpecs defaultWeapon;
-    [Tooltip("All weapon types the player can switch between (test hook: [1..5]).")]
+    [Tooltip("All weapon types the player can switch between (1/2/3 keys via InputController.OnWeaponSelect).")]
     [SerializeField] private List<SOWeaponSpecs> weaponSpecs = new List<SOWeaponSpecs>();
 
     [Header("Health")]
-    [Tooltip("Player hit points. At 0 the player dies (Die). Lives / respawn are a later feature.")]
-    [SerializeField] private int startHitPoints = 100;
+    [Tooltip("Player hit points PER LIFE. At 0 the player dies; ApplicationController owns lives + respawn.")]
+    [SerializeField] private int startHitPoints = 50;
 
     private int hitPoints;
-
-    /// <summary>Current hit points. Read-only from outside.</summary>
-    public int HitPoints => hitPoints;
-
-    private InputSystem_Actions controls;
     private Vector2 moveInput;
 
     private Weapon currentWeapon;
     private int currentLevel = Weapon.MinLevel; // GLOBAL level — persists across weapon switches
     private float fireTimer;
-    private bool isFiringHeld; // true while the fire key is held down (performed..canceled)
+    private bool isFiringHeld; // true while the fire key is held (performed..canceled)
 
     /// <summary>The player's current weapon state (read-only).</summary>
     public Weapon CurrentWeapon => currentWeapon;
@@ -53,54 +53,111 @@ public class PlayerController : SpaceObject, IDamageable
     /// <summary>The player's global weapon level (1..max of current weapon).</summary>
     public int CurrentLevel => currentLevel;
 
+    /// <summary>Static snapshot of the live player's position (Vector2.zero = no player / inactive).</summary>
+    public static Vector2 CurrentPosition { get; private set; }
+
+    /// <summary>Static snapshot of the live player's weapon name (null = no player / no weapon).</summary>
+    public static string CurrentWeaponName => CurrentPlayer != null && CurrentPlayer.CurrentWeapon != null ? CurrentPlayer.CurrentWeapon.Name : null;
+
+    /// <summary>Static snapshot of the live player's global level (0 when no player).</summary>
+    public static int CurrentLevelSnapshot => CurrentPlayer != null ? CurrentPlayer.currentLevel : 0;
+
+    /// <summary>The live player instance or null — NON-CREATING (§2.6: listeners never trigger singleton auto-creation).
+    /// Set from OnEnable/OnDisable below rather than through a SingletonMono, because the ship is POOLED:
+    /// several instances exist and Get/Return flip their active state (§2.7).</summary>
+    public static PlayerController CurrentPlayer { get; private set; }
+
+    #region Events (the ONLY way outsiders learn about player happenings)
+
+    /// <summary>Raised after a bullet was fired: (weapon name, shoot clip). AudioController plays the sound (§2.7).</summary>
+    public event Action<string, UnityEngine.AudioClip> OnShotFired;
+
+    /// <summary>Raised on weapon change: (name, level).</summary>
+    public event Action<string, int> OnWeaponChanged;
+
+    /// <summary>Raised whenever player HP changes: (current, max). Drives the HUD health readout.</summary>
+    public event Action<int, int> OnHealthChanged;
+
+    /// <summary>Raised once when HP reaches 0. ApplicationController handles lives/respawn (§2.7).</summary>
+    public event Action OnPlayerDied;
+
+    #endregion
+
     #region Unity lifecycle
 
     /// <summary>
-    /// One-time setup: seeds HP from the prefab's default, wires the input
-    /// actions (move + held-fire) and initializes the starting weapon.
+    /// One-time setup: seeds HP from the prefab's default and initializes the
+    /// starting weapon. Input arrives through events — subscribed in OnEnable so
+    /// a pooled/respawned ship re-subscribes automatically (§2.1).
     /// </summary>
     private void Awake()
     {
         hitPoints = startHitPoints; // seed HP from the prefab's default
-
-        controls = new InputSystem_Actions();
-
-        controls.Player.Move.performed += ctx => moveInput = ctx.ReadValue<Vector2>();
-        controls.Player.Move.canceled += ctx => moveInput = Vector2.zero;
-
-        // Fire is HELD (continuous) input, not a single edge press:
-        //   performed → mark "holding" true
-        //   canceled  → mark "holding" false
-        // Update() then tries to fire every frame while held, and the
-        // fireTimer cooldown in FireAtInterval() enforces the weapon's interval.
-        controls.Player.Jump.performed += ctx => isFiringHeld = true;
-        controls.Player.Jump.canceled += ctx => isFiringHeld = false;
-
         InitializeWeapon();
     }
 
-    /// <summary>Activates the input actions when the player becomes active.</summary>
-    private void OnEnable()
+    /// <summary>Subscribes to InputController events while the ship is active.</summary>
+    protected void OnEnable()
     {
-        controls.Enable();
+        CurrentPosition = transform.position;
+        CurrentPlayer = this; // this pooled ship is now THE live player
+
+        if (InputController.Current != null)
+        {
+            InputController.Current.OnMove += HandleMove;
+            InputController.Current.OnFireDown += HandleFireDown;
+            InputController.Current.OnWeaponSelect += HandleWeaponSelect;
+        }
     }
 
-    /// <summary>Deactivates the input actions when the player becomes inactive.</summary>
-    private void OnDisable()
+    /// <summary>Unsubscribes when the ship is deactivated (dead / pooled).</summary>
+    protected void OnDisable()
     {
-        controls.Disable();
+        if (InputController.Current != null)
+        {
+            InputController.Current.OnMove -= HandleMove;
+            InputController.Current.OnFireDown -= HandleFireDown;
+            InputController.Current.OnWeaponSelect -= HandleWeaponSelect;
+        }
+
+        CurrentPosition = Vector2.zero;
+        if (CurrentPlayer == this) CurrentPlayer = null; // back in the pool: no live player
+        isFiringHeld = false;
+        moveInput = Vector2.zero; // +=/-= symmetry (§2.7 event discipline)
+    }
+
+    /// <summary>InputController.OnMove handler — remember the current vector.</summary>
+    private void HandleMove(Vector2 input)
+    {
+        moveInput = input;
+    }
+
+    /// <summary>InputController.OnFireDown handler — held-fire state edges.</summary>
+    private void HandleFireDown(bool down)
+    {
+        isFiringHeld = down;
+    }
+
+    /// <summary>InputController.OnWeaponSelect handler — index into weaponSpecs (guarded).</summary>
+    private void HandleWeaponSelect(int index)
+    {
+        if (index >= 0 && index < weaponSpecs.Count)
+        {
+            SetWeapon(weaponSpecs[index]);
+        }
     }
 
     /// <summary>
     /// Per-frame update:
     ///   1. Move the ship by the current input * speed * frame time.
     ///   2. While the fire key is held, try to fire (gated by the cooldown).
-    ///   3. Handle the test keyboard hooks (weapon switch / level change).
+    /// No test hooks, no audio, no HUD — those all flow through events now.
     /// </summary>
     private void Update()
     {
         Vector3 movement = new Vector3(moveInput.x, moveInput.y, 0f);
         transform.position += movement * moveSpeed * Time.deltaTime;
+        CurrentPosition = transform.position; // aim snapshot for enemies/boss
 
         // Continuous fire: while the key is held, try to fire every frame.
         // FireAtInterval() gates it with the fireTimer cooldown, so holding the
@@ -109,8 +166,6 @@ public class PlayerController : SpaceObject, IDamageable
         {
             FireAtInterval();
         }
-
-        HandleTestHooks();
     }
 
     #endregion
@@ -119,9 +174,8 @@ public class PlayerController : SpaceObject, IDamageable
 
     /// <summary>
     /// Fire-rate gate: the player owns the timer, the weapon only supplies the
-    /// interval number. Called on the first press AND every frame while the
-    /// fire key is held — the fireTimer cooldown is what keeps the rate from
-    /// exceeding the weapon's interval.
+    /// interval number. Called every frame while the fire key is held — the
+    /// fireTimer cooldown is what keeps the rate from exceeding the weapon's interval.
     /// </summary>
     private void FireAtInterval()
     {
@@ -142,11 +196,11 @@ public class PlayerController : SpaceObject, IDamageable
 
     /// <summary>
     /// Fire ONE bullet from the current weapon:
-    ///   1. Resolve the weapon's bullet prefab to a pooled Bullet component.
+    ///   1. Get a pooled Bullet.
     ///   2. Place it at the weapon's spawn offset from the player.
     ///   3. Mark the player as the bullet's OWNER + set the current level's
-    ///      damage — the owner is what makes it a "player bullet".
-    ///   4. Play the weapon's shoot sound.
+    ///      damage — the owner is what makes it a "player bullet" (§2.3).
+    ///   4. Raise OnShotFired — AudioController plays the sound (§2.7: no audio here).
     /// </summary>
     private void FireCurrentWeapon()
     {
@@ -158,7 +212,7 @@ public class PlayerController : SpaceObject, IDamageable
 
         // Get a ready bullet from the pool (the pool keys on the GameObject
         // prefab and resolves the ROOT Bullet component internally).
-        Bullet b = ApplicationController.Instance.ObjectPool.Get<Bullet>(currentWeapon.BulletPrefab);
+        Bullet b = SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Get<Bullet>(currentWeapon.BulletPrefab);
         if (b == null)
         {
             Debug.LogError("[PlayerController] ObjectPool.Get<Bullet> returned null — is the bullet prefab in PoolSpaceObjects?");
@@ -170,14 +224,9 @@ public class PlayerController : SpaceObject, IDamageable
         b.transform.position = transform.position + new Vector3(currentWeapon.SpawnOffset.x, currentWeapon.SpawnOffset.y, 0f);
 
         // Set owner = player + damage = the current level's damage.
-        // SetOwnerAndDamage RETURNS this so it could chain after Get; we use it
-        // as a statement here for readability.
         b.SetOwnerAndDamage(this, currentWeapon.CurrentDamage);
 
-        if (currentWeapon.ShootAudioClip != null)
-        {
-            AudioController.Instance.PlaySoundEffect(currentWeapon.ShootAudioClip);
-        }
+        OnShotFired?.Invoke(currentWeapon.Name, currentWeapon.ShootAudioClip);
     }
 
     #endregion
@@ -200,7 +249,7 @@ public class PlayerController : SpaceObject, IDamageable
 
     /// <summary>
     /// Switches the player's weapon and KEEPS the player's global level
-    /// (clamped to the new weapon's max). Updates the HUD.
+    /// (clamped to the new weapon's max). Raises OnWeaponChanged for the HUD.
     /// </summary>
     public void SetWeapon(SOWeaponSpecs specs)
     {
@@ -212,17 +261,16 @@ public class PlayerController : SpaceObject, IDamageable
         currentWeapon = new Weapon(specs, currentLevel);
         fireTimer = 0f;
 
-        UiViewHud.Instance?.UpdateWeapon(currentWeapon.Name);
-        UiViewHud.Instance?.UpdateLevel(currentLevel);
+        OnWeaponChanged?.Invoke(currentWeapon.Name, currentLevel);
     }
 
-    /// <summary>Level up (clamped to the current weapon's maxLevel). Test hook: E.</summary>
+    /// <summary>Level up (clamped to the current weapon's maxLevel).</summary>
     public void IncreaseLevel()
     {
         SetLevel(currentLevel + 1);
     }
 
-    /// <summary>Level down (clamped to 1). Test hook: Q.</summary>
+    /// <summary>Level down (clamped to 1). Kept for balance testing.</summary>
     public void DecreaseLevel()
     {
         SetLevel(currentLevel - 1);
@@ -230,9 +278,10 @@ public class PlayerController : SpaceObject, IDamageable
 
     /// <summary>
     /// Changes the player's global weapon level (clamped to the weapon's
-    /// range) and rebuilds the current Weapon at the new level. Updates the HUD.
+    /// range) and rebuilds the current Weapon at the new level. Raises
+    /// OnWeaponChanged so HUD stays in sync.
     /// </summary>
-    private void SetLevel(int newLevel)
+    public void SetLevel(int newLevel)
     {
         if (currentWeapon == null)
         {
@@ -242,42 +291,13 @@ public class PlayerController : SpaceObject, IDamageable
         currentLevel = Mathf.Clamp(newLevel, Weapon.MinLevel, currentWeapon.MaxLevel);
         currentWeapon = new Weapon(currentWeapon.Specs, currentLevel);
 
-        UiViewHud.Instance?.UpdateLevel(currentLevel);
+        OnWeaponChanged?.Invoke(currentWeapon.Name, currentLevel);
     }
 
-    /// <summary>
-    /// Test hook: switch weapons / change level from the keyboard.
-    ///   [1..5] → weapon index 0..4 (edge-triggered: fires once per press,
-    ///            not every frame while held; guarded so a short list is safe)
-    ///   E      → level up
-    ///   Q      → level down
-    /// </summary>
-    private void HandleTestHooks()
+    /// <summary>Reset the global level to 1 (used by death respawn: weapon resets to start type + power).</summary>
+    public void ResetLevel()
     {
-        if (weaponSpecs.Count == 0)
-        {
-            return;
-        }
-
-        if (Keyboard.current == null)
-        {
-            return;
-        }
-
-        if (weaponSpecs.Count > 0 && Keyboard.current.digit1Key.wasPressedThisFrame) SetWeapon(weaponSpecs[0]);
-        if (weaponSpecs.Count > 1 && Keyboard.current.digit2Key.wasPressedThisFrame) SetWeapon(weaponSpecs[1]);
-        if (weaponSpecs.Count > 2 && Keyboard.current.digit3Key.wasPressedThisFrame) SetWeapon(weaponSpecs[2]);
-        if (weaponSpecs.Count > 3 && Keyboard.current.digit4Key.wasPressedThisFrame) SetWeapon(weaponSpecs[3]);
-        if (weaponSpecs.Count > 4 && Keyboard.current.digit5Key.wasPressedThisFrame) SetWeapon(weaponSpecs[4]);
-
-        if (Keyboard.current.eKey.wasPressedThisFrame)
-        {
-            IncreaseLevel();
-        }
-        if (Keyboard.current.qKey.wasPressedThisFrame)
-        {
-            DecreaseLevel();
-        }
+        SetLevel(Weapon.MinLevel);
     }
 
     #endregion
@@ -285,16 +305,16 @@ public class PlayerController : SpaceObject, IDamageable
     #region SpaceObject / IDamageable / Collectable hooks
 
     /// <summary>
-    /// The player's own hit response: reduce HP, log, update the HUD, and at
-    /// 0 HP call Die(). Lives / respawn / invulnerability are a later feature.
+    /// The player's own hit response: reduce HP, raise the event for the HUD,
+    /// and at 0 HP call Die(). Lives/respawn are ApplicationController's job (§2.7).
     /// </summary>
     public void TakeDamage(int amount)
     {
-        if (!IsAlive) return; // ignore hits while dead
+        if (!IsAlive) return; // ignore hits while dead (also covers invulnerability windows: AC can simply not route hits)
 
         hitPoints -= amount;
         Debug.Log("[Player] Took " + amount + " damage → HP: " + hitPoints);
-        UiViewHud.Instance?.UpdateHealth(hitPoints);
+        OnHealthChanged?.Invoke(hitPoints, startHitPoints);
 
         if (hitPoints <= 0)
         {
@@ -302,74 +322,113 @@ public class PlayerController : SpaceObject, IDamageable
         }
     }
 
+    /// <summary>Refill HP to the prefab's start value and announce it (respawn path).</summary>
+    public void RestoreHealth()
+    {
+        hitPoints = startHitPoints;
+        OnHealthChanged?.Invoke(hitPoints, startHitPoints);
+    }
+
+    /// <summary>Max HP per life — HUD bar denominator.</summary>
+    public int MaxHitPoints => startHitPoints;
+
     /// <summary>
-    /// The player's death ritual. "Test-only" for now: log a clear message and
-    /// mark the player dead. Lives / respawn / invulnerability are a later
-    /// feature — the Die() hook is the extension point.
+    /// Invulnerability window (respawn grace): true = shots/contact pass through.
+    /// ApplicationController arms it after respawn/wave edges and counts it down
+    /// (§2.7: the window is GAME STATE — AC owns timing, we only honor the flag).
+    /// </summary>
+    public bool IsInvulnerable { get; set; }
+
+    /// <summary>
+    /// The player's death ritual: mark dead + raise OnPlayerDied once.
+    /// ApplicationController decides what a death MEANS (life lost, respawn or
+    /// game over) and calls Rebirth() when a life remains.
     /// </summary>
     public override void Die()
     {
         base.Die(); // sets IsAlive = false + logs
         Debug.Log("[Player] Player has died.");
-        // Later: respawn / game-over UI / input stop.
+        OnPlayerDied?.Invoke();
+    }
+
+    /// <summary>
+    /// Respawn ritual (called by ApplicationController after a death, once the
+    /// respawn delay elapsed): alive again, full HP, weapon reset to the start
+    /// type at level 1 (spec: death resets weapon + power). Placement is the
+    /// controller's job — it puts us at the bottom-center spawn point.
+    /// </summary>
+    public void Rebirth()
+    {
+        IsAlive = true;
+        RestoreHealth();
+        SetWeapon(defaultWeapon);
+        ResetLevel();
+        fireTimer = 0f;
+        isFiringHeld = false;
+        moveInput = Vector2.zero;
     }
 
     /// <summary>
     /// Collectable hook — the player owns the "what do I gain" logic
     /// (separation of responsibilities). The collectable points the player at
-    /// itself; the player logs what it gained (and, later, applies the payload
-    /// — weapon switch / level up). The collectable's own Collect() handles its
-    /// own pool Return, so this method does NOT call back into it (that would
-    /// double-Return).
-    ///
-    /// For a WeaponPickup specifically, this method logs the PLAYER's
-    /// perspective: "I currently have weapon X at level Y, and I just picked
-    /// up Z." The detailed outcome (level-up vs. switch) is logged by the
-    /// WeaponPickup's own Collect(). Together the two logs give a complete
-    /// picture.
+    /// itself; we apply the payload by TYPE (§2.3):
+    ///   WeaponPickup → same weapon: level up; different weapon: switch, keep level
+    ///   ExtraLife / BombPickup → raise the event ApplicationController counts (§2.7)
+    /// The collectable's own Collect() handles its pool Return — we never call back.
     /// </summary>
     public void Collect(Collectable collectable)
     {
         Debug.Log("[Player] Picked up collectable: " + collectable.GetType().Name
             + " (payload: " + collectable.PayloadDescription + ")");
 
-        // Extra context for weapon pickups: log the player's current weapon
-        // state so the log reader can see the before/after.
-        if (collectable is WeaponPickup pickup)
+        if (collectable is WeaponPickup pickup && pickup.WeaponSpecs != null)
         {
-            Debug.Log("[Player] My current weapon: "
-                + (CurrentWeapon != null ? CurrentWeapon.Name + " Lv." + CurrentLevel : "NONE")
-                + " → picked up: "
-                + (pickup.WeaponSpecs != null ? pickup.WeaponSpecs.WeaponName : "unknown"));
+            if (currentWeapon != null && currentWeapon.Specs == pickup.WeaponSpecs)
+            {
+                IncreaseLevel(); // same weapon → level up
+            }
+            else
+            {
+                SetWeapon(pickup.WeaponSpecs); // different weapon → switch, global level kept
+            }
         }
-
-        // Later: apply the collectable's payload (weapon switch / level up).
-        // For a WeaponPickup this would be:
-        //   if same weapon  → IncreaseLevel()
-        //   if different    → SetWeapon(pickup.WeaponSpecs)  (level is kept)
+        else if (collectable is ExtraLife)
+        {
+            OnExtraLifeCollected?.Invoke();
+        }
+        else if (collectable is BombPickup)
+        {
+            OnBombCollected?.Invoke();
+        }
     }
+
+    /// <summary>Raised when an ExtraLife was collected — ApplicationController adds a life (capped).</summary>
+    public event Action OnExtraLifeCollected;
+
+    /// <summary>Raised when a BombPickup was collected — ApplicationController adds a bomb (capped).</summary>
+    public event Action OnBombCollected;
 
     /// <summary>
     /// What it means for the PLAYER to touch something:
-    ///   Enemy       → player takes contact damage (placeholder value for now).
-    ///   Obstacle    → player takes contact damage (placeholder value for now).
+    ///   Enemy       → player takes the enemy's CONTACT DAMAGE (typed data read, §2.3).
+    ///   Obstacle    → player takes the obstacle's contact damage.
     ///   Collectable → the COLLECTABLE handles its own side (it calls
-    ///                  player.Collect(this) for the gain log + pool Return).
+    ///                  player.Collect(this) for the gain + pool Return).
     ///                  We do NOT react here — that would double-Return.
     ///   Bullet      → the bullet handles its own side (it damages us through
     ///                  our public TakeDamage and returns itself to the pool).
     /// </summary>
     protected override void OnCollision(SpaceObject other)
     {
-        if (other is Enemy)
+        if (IsInvulnerable) return; // respawn grace window: contact passes through
+
+        if (other is Enemy enemy)
         {
-            // Placeholder contact damage (data-driven enemy stats = later feature).
-            TakeDamage(1);
+            TakeDamage(enemy.ContactDamage);
         }
-        else if (other is Obstacle)
+        else if (other is Obstacle obstacle)
         {
-            // Placeholder contact damage.
-            TakeDamage(1);
+            TakeDamage(obstacle.ContactDamage);
         }
         // Collectables + Bullets handle THEIR OWN side — they call our public
         // APIs (Collect / TakeDamage) when they touch us.

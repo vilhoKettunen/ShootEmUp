@@ -206,3 +206,42 @@ missing map entry), not "Unity is flaky".
 5. `Get` when the queue is empty — return null or grow?
    *(Grow (default): the pool is a floor, not a cap; returning null would silently
      drop spawns under load, which is the worst kind of runtime bug.)*
+
+## 2026-12-07 field lesson: GUIDs are Unity's identity (the missing-color bug)
+Symptom: "[ObjectPool] No prefab registered for color RGBA(255, 69, 0, 255)" at every
+explosion — bullets and enemies worked fine. Root cause was NOT code: PoolSpaceObjects.asset
+rows pointed at prefab GUIDs that had been invented by hand and matched no .meta file.
+- Every asset in Assets/ has a sidecar .meta holding its guid (32 hex digits). YAML
+  references resolve ONLY through that guid; the file name is irrelevant to the lookup.
+- An unknown guid is dropped SILENTLY at load: the serialized field becomes null, with
+  no console error at import time. Our Init() now logs each null row by name so this
+  class of breakage cannot hide again.
+- Hand-authored YAML must COPY guids from .meta files (and use the ROOT GameObject's
+  fileID anchor for prefab component refs). Never invent a guid; never trust a guid
+  that has no .meta — verify with a search before shipping an asset edit.
+- Same lesson one step deeper: a SpriteRenderer material referencing a PACKAGE-internal
+  guid is equally dangling (type: 2 means "project asset"). Fix was to author our own
+  Assets/Materials/SpriteUnlitDefault.mat carrying that guid, bound to the package shader.
+
+## 2026-12-07 field lesson 2: instance identity is not asset identity
+Round 1 fixed the pool asset's GUIDs, yet Start STILL logged "Prefab 'PlayersShip' is NOT
+registered". The pool dictionary keys are prefab GameObject INSTANCES (UnityEngine.Object).
+- With play-mode domain reload disabled, an asset reimport between boot and gameplay REPLACES
+  Unity's in-memory asset object. Our cached field still references the old object: same asset
+  on disk, different instance in memory → Dictionary lookup misses even though Register() ran.
+- Same mechanism starved the wave generator: UiViewDifficulty reads rows from the config asset;
+  stale row instances produced an empty spawn-type array → ArgumentException in WaveGenerator.
+- Fix pattern: treat the DATA ASSET as the source of truth and re-derive keys at use time
+  (ReconcilePoolKeys at StartNewGame). Also note Unity's == overload treats destroyed objects
+  as null, but a replaced asset object is simply NOT EQUAL to its earlier copy.
+
+## 2026-12-07 field lesson 3: never write prose inside serialized files
+Unity's YAML parser accepts '#' comments ONLY where a KEY is expected (between fields), NOT
+inside a list body. A comment between 'poolObjects:' and its first '- prefab:' entry produced:
+"Unable to parse file … Parser Failure at line 22: Expect ':' between key and value within
+mapping" — the ENTIRE asset failed to load, so every pool row vanished. Downstream symptoms were
+confusing because OTHER loading paths (AssetDatabase by GUID) kept working, so the console showed
+"NOT registered" next to a successfully loaded playerPrefab.
+- Rule: documentation belongs in Assets/Scripts/documentation/, never in .asset/.prefab YAML.
+- Color32.rgba packing: r | g<<8 | b<<16 | a<<24 — r is the LEAST significant byte. Decode any
+  decimal color key with that order before trusting it; wrong byte order silently changes colors.

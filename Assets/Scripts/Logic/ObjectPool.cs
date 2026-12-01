@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -37,6 +37,22 @@ public class ObjectPool
     //   RegisterColor(colorID, prefab);     // the color -> prefab reference
     private readonly Dictionary<Color32, SpaceObject> colorPrefabs = new Dictionary<Color32, SpaceObject>();
 
+    /// <summary>Optional Hierarchy container for pooled instances (created by the
+    /// owner controller; null keeps instances at the scene root). Set once — the
+    /// pool itself is plain C# and never "finds" objects (§2.4 + §2.5).</summary>
+    public Transform Container { get; set; }
+
+    private Transform container;
+
+    /// <summary>Park an instance under the container if one is configured.</summary>
+    private void ParkUnderContainer(SpaceObject so)
+    {
+        if (container != null && so != null && so.transform.parent == null)
+        {
+            so.transform.SetParent(container);
+        }
+    }
+
     /// <summary>
     /// Pre-fill a pool for one prefab (called once per SOPoolSpaceObjects
     /// entry). Instantiates `initialSize` inactive instances and enqueues them.
@@ -49,6 +65,8 @@ public class ObjectPool
     /// </summary>
     public void Register(GameObject prefab, int initialSize = 10, Color32 colorID = default)
     {
+        container = Container;
+
         if (prefab == null) return;
 
         if (prefab.GetComponent<SpaceObject>() == null)
@@ -77,6 +95,7 @@ public class ObjectPool
                 Object.Destroy(go);
                 continue;
             }
+            ParkUnderContainer(obj);
             queue.Enqueue(obj);
             objectPrefabs.Add(obj, prefab);
         }
@@ -84,6 +103,13 @@ public class ObjectPool
 
         if (colorID.a != 0)
             RegisterColor(colorID, prefab.GetComponent<SpaceObject>());
+    }
+
+    /// <summary>True if `prefab` has a pool here. Read-only query for the owner's
+    /// self-heal pass (§2.6); registering twice is still reported, not silently fixed.</summary>
+    public bool IsRegistered(GameObject prefab)
+    {
+        return prefab != null && pools.ContainsKey(prefab);
     }
 
     /// <summary>
@@ -161,6 +187,12 @@ public class ObjectPool
 
         if (wasNew) objectPrefabs.Add(so, prefab);
 
+        // Park new instances under the pool container: inactive recycled clones then
+        // sit in ONE collapsed node instead of cluttering the scene Hierarchy root,
+        // where they are easy to enable by hand and skip Init() (§2.5: the container
+        // is created here, never "found" in the scene).
+        ParkUnderContainer(so);
+
         so.gameObject.SetActive(true);
         so.Init();
 
@@ -193,5 +225,36 @@ public class ObjectPool
         obj.ResetObject();
         obj.gameObject.SetActive(false);
         pools[prefab].Enqueue(obj);
+    }
+
+    /// <summary>
+    /// Snapshot of every currently-ACTIVE pooled instance. Used by the bomb
+    /// (screen-clear damage) and by ReturnAll(). A snapshot list, not a live
+    /// enumerator: game code may Return objects while iterating it safely.
+    /// </summary>
+    public List<SpaceObject> EnumerateActive()
+    {
+        List<SpaceObject> active = new List<SpaceObject>(objectPrefabs.Count);
+        foreach (KeyValuePair<SpaceObject, GameObject> pair in objectPrefabs)
+        {
+            if (pair.Key != null && pair.Key.gameObject.activeSelf)
+            {
+                active.Add(pair.Key);
+            }
+        }
+        return active;
+    }
+
+    /// <summary>
+    /// Recycle EVERY active pooled object at once (return to the menu / game
+    /// over): no gameplay object survives a session reset. Iterates a snapshot
+    /// because Return() mutates the pool while we walk it.
+    /// </summary>
+    public void ReturnAll()
+    {
+        foreach (SpaceObject obj in EnumerateActive())
+        {
+            Return(obj);
+        }
     }
 }

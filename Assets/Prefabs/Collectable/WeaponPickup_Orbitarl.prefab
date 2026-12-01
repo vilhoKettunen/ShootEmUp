@@ -11,6 +11,7 @@ GameObject:
   - component: {fileID: 4730434341824424770}
   - component: {fileID: 2007138062024928389}
   - component: {fileID: 1435090717353795598}
+  - component: {fileID: 8200000000000000105}
   - component: {fileID: 4026530498218222842}
   m_Layer: 0
   m_Name: WeaponPickup_Orbitarl
@@ -140,6 +141,33 @@ BoxCollider2D:
   m_AutoTiling: 0
   m_Size: {x: 0.18, y: 0.33}
   m_EdgeRadius: 0
+--- !u!50 &8200000000000000105
+Rigidbody2D:
+  serializedVersion: 5
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6352324040285413790}
+  m_BodyType: 1
+  m_Simulated: 1
+  m_UseFullKinematicContacts: 0
+  m_UseAutoMass: 0
+  m_Mass: 1
+  m_LinearDamping: 0
+  m_AngularDamping: 0.05
+  m_GravityScale: 0
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_Interpolate: 0
+  m_SleepingMode: 1
+  m_CollisionDetection: 0
+  m_Constraints: 0
 --- !u!114 &4026530498218222842
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -153,3 +181,4 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WeaponPickup
   weaponSpecs: {fileID: 11400000, guid: 53c0891d120ff8542a5a4507ee0129f5, type: 2}
+  movementParameters: {fileID: 11400000, guid: d0c0ffee1111111111111111000000d1, type: 2}

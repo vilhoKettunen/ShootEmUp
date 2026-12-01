@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// ABSTRACT base for power-ups and drops that enemies/the world hand to the
@@ -15,6 +15,13 @@
 /// </summary>
 public abstract class Collectable : SpaceObject
 {
+    [Header("Movement (prefab CARRIES its own movement SO — drops drift down)")]
+    [SerializeField] private SOMovementParameters movementParameters;
+
+    private Vector2 spawnOrigin;
+    private float elapsed;
+    private bool initialized;
+
     /// <summary>
     /// A short human-readable description of what this collectable
     /// WOULD do if implemented (e.g. "switch to SpreadGun", "level up weapon").
@@ -34,8 +41,12 @@ public abstract class Collectable : SpaceObject
         Debug.Log("[Collectable] Collected: " + GetType().Name +
             " — payload (not implemented yet, test-only): " + PayloadDescription);
 
+        // Dead objects don't collide anymore (SpaceObject guards), so end this
+        // instance's play turn BEFORE the Return below deactivates it.
+        Deactivate();
+
         // Recycle to the pool instead of Despawn.
-        ApplicationController.Instance.ObjectPool.Return(this);
+        SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
     }
 
     /// <summary>Pool "Get" hook — re-show the collectable.</summary>
@@ -44,6 +55,12 @@ public abstract class Collectable : SpaceObject
         base.Init();
         SpriteRenderer sr = GetComponent<SpriteRenderer>();
         if (sr != null) sr.enabled = true;
+
+        // Remember where this instance spawned so Move() can compute absolute
+        // positions from its movement SO (§2.8: the prefab carries the SO).
+        spawnOrigin = transform.position;
+        elapsed = 0f;
+        initialized = true;
     }
 
     /// <summary>
@@ -55,7 +72,23 @@ public abstract class Collectable : SpaceObject
     {
         SpriteRenderer sr = GetComponent<SpriteRenderer>();
         if (sr != null) sr.enabled = true; // reset to default state
+        initialized = false;               // origin must re-arm on next Get
         base.ResetObject();
+    }
+
+    /// <summary>
+    /// Drift motion for every collectable: straight down / sine sway from the
+    /// prefab's movement SO. WeaponPickup does NOT override this — a drop that
+    /// drifts down while the player chases it is good feel, and one shared
+    /// implementation keeps all pickup types consistent (§2.7 base owns drift).
+    /// </summary>
+    protected virtual void Move()
+    {
+        if (!initialized || movementParameters == null) return;
+
+        elapsed += Time.deltaTime;
+        transform.position = MovementPatterns.GetPosition(
+            movementParameters, elapsed, spawnOrigin);
     }
 
     /// <summary>
@@ -69,10 +102,15 @@ public abstract class Collectable : SpaceObject
     /// </summary>
     protected override void OnCollision(SpaceObject other)
     {
-        if (other is PlayerController player)
+        if (other is PlayerController player && IsAlive)
         {
-            player.Collect(this);
-            this.Collect();
+            player.Collect(this); // the gain only lands on a living ship — a dead
+            this.Collect();       // ship must not bank pickups during its respawn wait
         }
+    }
+
+    private void Update()
+    {
+        Move(); // frame tick → the virtual drift above
     }
 }
