@@ -1,0 +1,37 @@
+===========================================================================
+TASK 8 — Wave system · What to learn (concepts behind the code)
+===========================================================================
+
+1. async/await + Unity Awaitable vs coroutines
+   - `async Awaitable PlayWave(...)` marks a method whose awaits suspend WITHOUT blocking the main
+     thread or the game loop. `await Awaitable.WaitForSecondsAsync(t, token)` resumes after t seconds.
+   - Coroutines work too but are easy to leak (restart by accident, forget to stop). The teacher prefers
+     Awaitable for exactly that reason; our firing loops + waves all use it.
+   - CancellationToken: Cancel() on an Awaitable only kills the CURRENT wait; a nested chain keeps going.
+     A token passed into every await checks cooperation -> the whole chain aborts with
+     OperationCanceledException. That is why StopWaves() uses cancellation, not Destroy.
+
+2. Texture2D.GetPixels32 / SetPixels32 — pixels as data
+   - Pixel array is row-major from BOTTOM-left: index = y * width + x. Row 0 = bottom = first spawn row.
+   - A wave texture is just a byte grid: (r,g,b) matched against PoolEntry.ColorID, black = empty.
+     sRGB off + Point filter keeps colors exact (no filtering drift).
+   - Generated textures need no import settings — Read/Write only matters for imported assets.
+
+3. Weighted random selection with a seed
+   - System.Random(seed) makes generation deterministic: same settings -> same wave -> reproducible
+     "scripted" waves. Weights = probability proportional to value; cumulative-sum pick is the classic
+     technique (also how loot tables work).
+
+4. Why plain C# classes here (§2.4 rationale, exam-worthy)
+   - WaveManager/EnemyWavePlayer/WaveGenerator have no Update, no inspector fields, no GameObjects.
+     They are services constructed with `new` and injected dependencies — you can instantiate them in a
+     unit test with a fake pool/camera stub. MonoBehaviour would drag Unity's whole lifecycle in for nothing.
+
+5. CameraHelper.GetSpawnPositionAbove
+   - x = Lerp(left, right, (index+0.5)/count) spreads spawns evenly across the viewport width with an
+     offset so nothing hugs the edges; y = camera top + sprite half-height so the sprite starts fully
+     above view and flies in. Orthographic size makes this pure arithmetic (no projection math needed).
+
+6. Events as the wave<->game contract
+   - OnWaveStarted(index) lets ApplicationController show wave text, spawn boss bar etc. WaveManager
+     does not know UI exists = single responsibility + testability. Remember += / -= symmetry.

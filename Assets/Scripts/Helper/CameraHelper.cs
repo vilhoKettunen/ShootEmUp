@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// Pure C# static helpers that bridge the world/camera boundary — "is this
@@ -91,5 +91,54 @@ public static class CameraHelper
         }
         camTopWorld += Vector3.up * pushAbove;
         return new Vector3(camTopWorld.x, camTopWorld.y, 0f);
+    }
+
+    /// <summary>
+    /// Despawn margin for enemies that finished their movement: how far BELOW the
+    /// camera's bottom edge (world units) an enemy must travel before it is
+    /// recycled to the pool. Enemies enter just above the top edge and fly down;
+    /// once they are fully past this line they can never re-enter play, so the
+    /// pool takes them back instead of letting them drift forever (§memory).
+    /// The margin scales with orthographic size so it behaves the same at any
+    /// resolution.
+    /// </summary>
+    public static float GetDespawnMarginBelow(Camera cam)
+    {
+        if (cam == null) return 3f;
+        return Mathf.Max(2f, cam.orthographicSize * 0.5f);
+    }
+
+    /// <summary>
+    /// The SpriteRenderer used for spawn sizing. Prefabs carry their visible
+    /// sprite inconsistently (some on the root, some on a child), so this checks
+    /// BOTH and prefers whichever actually has a sprite assigned — a renderer with
+    /// no sprite would report a 1×1 default bounds and place spawns wrong
+    /// (§2.6: resolved per spawn event, never per frame).
+    /// </summary>
+    public static SpriteRenderer FindSprite(GameObject go)
+    {
+        if (go == null) return null;
+
+        SpriteRenderer root = go.GetComponent<SpriteRenderer>();
+        if (root != null && root.sprite != null) return root;
+
+        SpriteRenderer[] all = go.GetComponentsInChildren<SpriteRenderer>();
+        for (int i = 0; i < all.Length; i++)
+        {
+            // Only ENABLED renderers actually draw — a disabled root renderer with a
+            // sprite would otherwise win this lookup and report phantom bounds.
+            if (all[i] != null && all[i].enabled && all[i].sprite != null) return all[i];
+        }
+        return root; // none has a sprite: keep whatever the root had (may be null)
+    }
+
+    /// <summary>
+    /// Cached Camera.main lookup (one call per use, never per-frame from callers).
+    /// Returns false when no MainTag camera exists — callers fall back safely.
+    /// </summary>
+    public static bool TryMainCamera(out Camera cam)
+    {
+        cam = Camera.main;
+        return cam != null;
     }
 }

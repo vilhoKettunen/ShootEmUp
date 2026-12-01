@@ -84,12 +84,12 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 0
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 803087818185994991, guid: 4b1a4bcb026723f479dead2173aa2f4b, type: 3}
+  m_Sprite: {fileID: 570397081105278010, guid: 8e3cff68d83d6144d951dc7fee26c463, type: 3}
   m_Color: {r: 1, g: 1, b: 1, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
-  m_Size: {x: 2.52, y: 2.16}
+  m_Size: {x: 1.4, y: 1.2}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
@@ -125,7 +125,7 @@ BoxCollider2D:
   m_CallbackLayers:
     serializedVersion: 2
     m_Bits: 4294967295
-  m_IsTrigger: 0
+  m_IsTrigger: 1
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
@@ -139,7 +139,7 @@ BoxCollider2D:
     drawMode: 0
     adaptiveTiling: 0
   m_AutoTiling: 0
-  m_Size: {x: 2.52, y: 2.16}
+  m_Size: {x: 1.4, y: 1.2}
   m_EdgeRadius: 0
 --- !u!50 &549963089811625512
 Rigidbody2D:
@@ -180,7 +180,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5742d1ba382e1744b90aa8a19aa771d6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyVulture
-  startHealth: 150
+  startHealth: 30
+  scoreValue: 100
+  contactDamage: 1
   weapon: {fileID: 11400000, guid: b50516f61890ac64aa53df6fa9317905, type: 2}
-  fireInterval: 1
+  fireInterval: 1.6
   movementParameters: {fileID: 11400000, guid: 3e816e896a0419b44aca9583b2eb90b6, type: 2}

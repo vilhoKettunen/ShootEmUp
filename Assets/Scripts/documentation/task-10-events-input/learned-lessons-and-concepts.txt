@@ -1,0 +1,40 @@
+===========================================================================
+TASK 10 — Events, InputController, game state · What to learn (concepts)
+===========================================================================
+
+1. Delegates -> events: the C# multicast mechanism
+   - `public delegate void EnemyDiedHandler(Vector3, int);` declares a method SHAPE. `public static event
+     EnemyDiedHandler OnEnemyDied;` stores a LIST of matching methods. `OnEnemyDied?.Invoke(...)` calls all
+     of them (the ?. null-check = nobody listening yet is OK). Static events = global message bus; the
+     price is you MUST unsubscribe (-=) or handlers keep firing / objects keep being referenced (leak).
+
+2. Why += in Init and -= in OnDestroy matters even for a singleton
+   - SingletonMono survives scene reloads; if Init subscribes again without unsubscribe, handlers run twice
+     per event. Teacher calls this out explicitly ("even though this is Singleton"). Explain with a concrete
+     double-score example.
+
+3. Singleton pattern + RuntimeInitializeOnLoadMethod bootstrap
+   - SingletonMono<T> auto-creates the instance and survives loads; [RuntimeInitializeOnLoadMethod] boots
+     ApplicationController before any scene's Awake runs — that is WHY the game starts error-free from ANY
+     scene (§2.5): nothing functional lives in a scene, controllers build themselves from Resources.
+
+4. New Input System: actions vs bindings, callbacks vs polling
+   - InputSystem_Actions defines named actions (Move/Attack/Pause) with bindings; `.performed/.started/.canceled`
+     are callback phases carrying CallbackContext (ReadValue<T>()). SetGameplayInput(false) disables
+     individual actions — pause can keep working while gameplay input is off. Polling Keyboard.current in
+     Update (our old HandleTestHooks) bypasses this system = why it moved to InputController.
+
+5. Time.timeScale = 0 as pause
+   - Freezes Update-based movement and Awaitable waits (scaled time); UI still responds because canvas uses
+     unscaled time. Side effects to know: coroutines/Awaitables using WaitForSeconds are affected; physics
+     stops; audio keeps playing unless you PauseAudioListener (exists in AudioController).
+
+6. Event-driven state machine vs a dedicated state class
+   - Teacher's choice: few states -> bool isPaused + handler methods in ApplicationController instead of an
+     enum/State pattern. Justify with YAGNI: don't build architecture the game doesn't need yet (grading
+     penalizes needless complexity).
+
+7. Off-by-one in the teacher's lives code
+   - `if (Lives > 0) { Lives--; ... } else GameOver()` — starting at 3, the player dies on the 4th death.
+     Correct: decrement first, then check > 0. Being able to spot + explain this is exactly "code
+     understanding" (20% of final grade).

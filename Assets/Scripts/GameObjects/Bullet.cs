@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// A projectile fired by the player OR by an enemy — the SAME class for both.
@@ -34,6 +34,16 @@ public class Bullet : SpaceObject
     private float elapsed;
     private bool initialized;
     private SpaceObject owner; // who fired this — PlayerController or an Enemy
+
+    // Cached ONCE in Awake (§2.6: no repeated GetComponent / Camera.main per frame).
+    private SpriteRenderer spriteRenderer;
+    private Camera mainCamera;
+
+    protected void Awake()
+    {
+        spriteRenderer = GetComponent<SpriteRenderer>();
+        mainCamera = Camera.main; // the scene camera exists at boot; re-finding per frame was the old smell
+    }
 
     /// <summary>Damage this specific shot deals. Set by SetOwnerAndDamage.</summary>
     public int Damage { get; private set; }
@@ -114,6 +124,14 @@ public class Bullet : SpaceObject
         // overlap the shooter's collider on the first physics step).
         if (other == owner) return;
 
+        // One hit per bullet: Return() deactivates the instance, and SpaceObject's
+        // adapters already require IsActive on BOTH sides — but a bullet that is
+        // spent mid-frame (e.g. lifespan expiry in Update) must not damage again.
+        if (!IsActive) return;
+
+        // Invulnerability window: shots pass through a freshly respawned ship.
+        if (other is PlayerController target && target.IsInvulnerable) return;
+
         bool playerShot = owner is PlayerController;
         bool enemyShot  = owner is Enemy;
 
@@ -131,13 +149,21 @@ public class Bullet : SpaceObject
             p.TakeDamage(Damage);
             hitValidTarget = true;
         }
+        else if (other is Obstacle)
+        {
+            // Obstacles BLOCK bullets in BOTH directions: they are not
+            // IDamageable, so the shot is spent against them (spec decision).
+            Debug.Log($"[Bullet] Shot spent on obstacle '{other.name}'");
+            hitValidTarget = true;
+        }
 
         // Only consume the bullet when it actually hit a valid target.
-        // Bullets that overlap a non-target (their own shooter, a friendly,
-        // an obstacle) simply pass through and keep flying.
+        // Bullets that overlap a non-target (their own shooter, a friendly)
+        // simply pass through and keep flying.
         if (hitValidTarget)
         {
-            ApplicationController.Instance.ObjectPool.Return(this);
+            Deactivate(); // one hit per bullet — a second adapter pass in the same frame cannot re-damage
+            SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
         }
     }
 
@@ -159,11 +185,11 @@ public class Bullet : SpaceObject
         // ONE line of movement — the pure class knows HOW (Straight/Sine/Target/Eased).
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
 
-        // Recycle when the bullet leaves the camera view.
-        SpriteRenderer sr = GetComponent<SpriteRenderer>();
-        if (sr != null && !CameraHelper.SpriteBoundsInCameraView(sr, Camera.main))
+        // Recycle when the bullet leaves the camera view — cached refs (§2.6).
+        if (spriteRenderer != null && mainCamera != null &&
+            !CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera))
         {
-            ApplicationController.Instance.ObjectPool.Return(this);
+            SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
             return;
         }
 
@@ -171,7 +197,7 @@ public class Bullet : SpaceObject
         // its own even if it never hits anything.
         if (movementParameters.Duration > 0f && elapsed >= movementParameters.Duration)
         {
-            ApplicationController.Instance.ObjectPool.Return(this);
+            SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
         }
     }
 }

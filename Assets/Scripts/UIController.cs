@@ -30,6 +30,14 @@ public class UIController : MonoBehaviour
     public UIController Init()
     {
         UiViews = GetComponent<UiViewsList>();
+        if (UiViews == null)
+        {
+            // Defensive (§2.5): a UI prefab without UiViewsList would NRE here and
+            // take the whole boot down; log once and leave the (empty) view list.
+            Debug.LogError("[UIController] This UI prefab has no UiViewsList component — no views will be instantiated.");
+            return this;
+        }
+
         UiViewInstances = InstantiateViews(UiViews);
 
         return this;
@@ -45,6 +53,14 @@ public class UIController : MonoBehaviour
 
         uiViews.Views.ForEach(x =>
         {
+            if (x.View == null)
+            {
+                // A list row with no prefab would instantiate a blank GameObject;
+                // skip it so the remaining views still boot (§2.5 robustness).
+                Debug.LogError("[UIController] UiViewsList row has no view prefab — skipped.");
+                return;
+            }
+
             UiView view = Instantiate<UiView>(x.View);
             viewInstances.Add(view);
             ParentUiObjectToLayerRoot(x.UiLayer, view.gameObject);
@@ -58,6 +74,14 @@ public class UIController : MonoBehaviour
     ///   - If _hideOtherViews is true: ALL other views are hidden.
     ///   - If false: only views flagged CloseWhenAnotherViewOpens are hidden.
     /// Returns the shown view for chaining.
+    ///
+    /// FIXED 2026-12-01 ("UI still does not show up"): the method's NAME promises
+    /// "show", but it only ever HID the other views and returned the target without
+    /// activating it — visibility depended on each caller remembering to append
+    /// `.Show()`. One forgotten call = an invisible screen with zero errors, exactly
+    /// the class of bug that eats hours. Now activation lives HERE (single
+    /// responsibility §2.7: UIController owns view visibility), and callers may keep
+    /// their `.Show()` chains — Show() is idempotent (SetActive(true) twice = no-op).
     /// </summary>
     public UiView ShowUiView(UiView view, bool _hideOtherViews = true, UiView _showViewWhenThisHides = null)
     {
@@ -67,6 +91,8 @@ public class UIController : MonoBehaviour
                 UiViewInstances.Where(viewInstance => viewInstance != view).ToList().ForEach(itemToClose => itemToClose.Hide());
             else
                 UiViewInstances.Where(viewInstance => viewInstance != view && viewInstance.CloseWhenAnotherViewOpens).ToList().ForEach(itemToClose => itemToClose.Hide());
+
+            view.Show();
         }
 
         return view;
@@ -76,13 +102,16 @@ public class UIController : MonoBehaviour
     /// Shows a view by its concrete type. Searches the instantiated views
     /// for the first one whose type matches T, then delegates to ShowUiView.
     /// </summary>
-    public UiView ShowUiView<T>(UiView _showViewWhenThisHides = null, bool _hideOtherViews = true)
+    public T ShowUiView<T>(UiView _showViewWhenThisHides = null, bool _hideOtherViews = true) where T : UiView
     {
-        UiView view = UiViewInstances.First(viewInstance => viewInstance.GetType() == typeof(T));
+        // FirstOrDefault, NOT First: a missing view must not throw — the LogError
+        // below is the intended report and callers null-check the result (§2.5).
+        T view = UiViewInstances.OfType<T>().FirstOrDefault();
         if (view == null)
             Debug.LogError("UiView with \"" + typeof(T) + "\" not found.");
 
-        return ShowUiView(view, _hideOtherViews, _showViewWhenThisHides);
+        ShowUiView(view, _hideOtherViews, _showViewWhenThisHides);
+        return view;
     }
 
     /// <summary>Finds and returns the first instantiated view of type T, or null.</summary>
@@ -94,7 +123,15 @@ public class UIController : MonoBehaviour
     /// <summary>Returns the canvas layer root GameObject for the given layer.</summary>
     private GameObject GetUiLayerRootObject(UiElement.ElementLayers layer)
     {
-        return GuiLayerRoots.Single(x => x.UiLayer == layer).LayerRoot;
+        // FirstOrDefault instead of Single: a missing layer root must not throw out of
+        // Init and take the whole boot down; the LogError below is the report (§2.5).
+        UiLayerRoot entry = GuiLayerRoots.FirstOrDefault(x => x.UiLayer == layer);
+        if (entry == null || entry.LayerRoot == null)
+        {
+            Debug.LogError("[UIController] No canvas layer root configured for layer \"" + layer + "\" in this UI prefab.");
+        }
+
+        return entry?.LayerRoot;
     }
 
     /// <summary>
@@ -103,7 +140,10 @@ public class UIController : MonoBehaviour
     /// </summary>
     private void ParentUiObjectToLayerRoot(UiElement.ElementLayers uiLayer, GameObject guiObject)
     {
-        guiObject.transform.SetParent(GetUiLayerRootObject(uiLayer).transform);
+        GameObject layerRoot = GetUiLayerRootObject(uiLayer);
+        if (layerRoot == null) return; // logged above; leave the view where Instantiate put it
+
+        guiObject.transform.SetParent(layerRoot.transform);
         guiObject.transform.localScale = Vector3.one;
         guiObject.transform.localPosition = Vector3.zero;
         guiObject.GetComponent<RectTransform>().offsetMax = Vector2.zero;

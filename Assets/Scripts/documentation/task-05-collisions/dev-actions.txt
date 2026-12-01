@@ -1,10 +1,11 @@
-﻿# Task 5 — Collisions & Their Handling (by Types) · Dev Actions
+# Task 5 — Collisions & Their Handling (by Types) · Dev Actions
 
 > The "what do I do / what's left" checklist. Tick items as they are completed.
-> STATUS: DESIGN STAGE (code NOT yet written). THIS IS THE LAST BIG TASK before the
-> autumn break. Work top to bottom; answer the Open Questions BEFORE the firing/death
-> wiring. Combined test plan + the DELIVERY checklist are in
-> ../IMPLEMENTATION-GUIDE-tasks-4-5.txt.
+> STATUS: ✅ CODE DONE + assets authored (final pass). The sections below are the original
+> design-stage plan kept for the review; section B/C items were all implemented later —
+> see ../task-08..11 folders and ../editor-actions.txt for what remains in the editor.
+> THIS WAS THE LAST BIG TASK before the autumn break. Work top to bottom; the
+> Open Questions below were ANSWERED (answers recorded under each).
 
 ## Teacher's brief (Finnish, summarized)
 
@@ -98,21 +99,23 @@
 - [ ] **B8.** Re-run the rule-compliance checklist (code-changes §10).
 - [ ] **B9.** Update roadmap / AGENTS code map (workflow rule 7).
 
-### C. Unity editor work (after B compiles)
-- [ ] **C1.** Verify TRIGGER colliders (Is Trigger ON) on: player, all enemy prefabs,
-      Bullet, EnemyBulletBasic, Collectables.
-- [ ] **C2.** Verify a Rigidbody2D (Gravity 0) exists on at least one of each colliding
-      pair — per the brief, on Bullets + Player. (EnemyBulletBasic needs one too.)
-- [ ] **C3.** Create `EnemyBulletBasic` prefab (Bullet script + enemy sprite +
-      BoxCollider2D Trigger + Rigidbody2D) + its movement SO (direction DOWN), and
-      add it to the SOPoolSpaceObjects list (Task 4, C2).
-- [ ] **C4.** (Q-T5-1) Create `EnemyBasicWeaponSpecs` (SO) with EnemyBulletBasic as
-      its bullet + assign it to the Enemy prefab(s); OR point Enemy.Shoot at the
-      EnemyBulletBasic prefab + its movement SO directly.
-- [ ] **C5.** Set player `hitPoints` (default 3) on the PlayersShip prefab; enemy
-      `weapon` + `fireInterval` (default 1 s) on enemy prefabs.
+### C. Unity editor work (after B compiles) — ✅ RESOLVED IN CODE/YAML (final pass)
+- [x] **C1.** TRIGGER colliders (Is Trigger ON): written as `m_IsTrigger: 1` in EVERY
+      interactive prefab's YAML — player, all enemies, boss, obstacle, both bullet
+      kinds, all collectables. Unity import can rewrite them; eyeball one (§editor STEP 2).
+- [x] **C2.** Rigidbody2D on every collider (trigger pairs need one per pair): present
+      in all prefabs. The WeaponPickup_* prefabs were MISSING theirs — added kinematic
+      (`m_BodyType: 1`, gravity 0) so pickups never drift physically; movement comes
+      from the code's Move(), physics does nothing.
+- [x] **C3.** `EnemyBulletBasic` prefab + its movement SO + pool row (grey ColorID).
+- [x] **C4.** Enemy weapon SO (Q-T5-1 answer A) = `ScriptableObjects\Weapons\enemy bullet test.asset`
+      (guid b50516f… — bulletPrefab EnemyBulletBasic + movement EnemyBulletDown, fireInterval 1.6,
+      dmg 10, maxLevel 1); assigned on the three FIRING enemy prefabs (Vulture/Falcon/Zigzag).
+      Tank/Dropper hold `weapon: {fileID: 0}` ON PURPOSE — they never shoot (§2.8 data variety).
+- [x] **C5.** Player `startHitPoints` 50 per life on PlayersShip; enemy HP/score/
+      contactDamage/fireInterval per type on each prefab (task-11 stat table).
 - [ ] **C6.** Play-Mode combat matrix (all must pass — see code-changes §11 + the
-      combined guide Test section).
+      combined guide Test section) → editor-actions.txt STEP 7.
 
 ## 📋 Open Questions (for the teacher — PENDING, fill in your answers)
 

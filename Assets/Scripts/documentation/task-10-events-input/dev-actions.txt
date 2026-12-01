@@ -1,0 +1,52 @@
+TASK 10 — Events, InputController, game state machine · Dev Actions
+STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
+
+## Teacher's brief (10.md) — compliance notes
+- InputController = named singleton owning input (§2.1/§2.7); events + listeners wire the loop.
+- Mandatory += in Init / -= in OnDestroy symmetry — verified across AC (input, waves, player, enemies).
+  Subscription lambdas are stored as FIELDS (onMovePerformed…) so OnDisable's -= removes the SAME delegate:
+  a fresh lambda never matches. Pooled bosses subscribe once via subscribedBosses guard (no duplicate handlers).
+
+## Done (code)
+- [x] NEW Assets/Scripts/InputController.cs — SingletonMono<InputController>, events OnMove/OnFireDown/
+      OnPausePressed/OnBombPressed/OnWeaponSelect; SetGameplayInput(bool) gates Move/Fire/Bomb/WeaponSelect,
+      Pause stays live. Reads InputSystem_Actions by action NAME (§2.6 cached once in OnEnable). Wiring lives
+      in OnEnable/OnDisable (NOT Start): SingletonMono creates the GameObject but a freshly added component's
+      Awake/Start only run NEXT frame — AC subscribes immediately, so OnEnable is the first hook that runs.
+- [x] InputSystem_Actions asset + generated wrapper extended with Pause(Esc), Bomb(B), WeaponSelect(1/2/3).
+- [x] PlayerController: input/audio/HUD leaks REMOVED (controls field, test keyboard hooks, audio call, HUD
+      calls gone). Now raises static events OnShotFired/OnWeaponChanged/OnHealthChanged/OnPlayerDied/
+      OnExtraLifeCollected/OnBombCollected; subscribes InputController events. IsInvulnerable flag + blink.
+- [x] ApplicationController game-state hub (~735 lines): MaxLives 5, StartLives 3, Bombs 2/5, PointsPerExtraLife
+      10000, RespawnDelay 1s, RespawnInvulnerability 1.5s (respawn path only), bomb 250 vs IDamageable +
+      Die() on Obstacle, lives-- BEFORE >0 check (teacher off-by-one fixed). Boot via
+      [RuntimeInitializeOnLoadMethod(BeforeSceneLoad)] → starts from ANY scene (§2.5). Menu shown at boot.
+- [x] NEW ExtraLife.cs + BombPickup.cs — payload carriers, one script each (§2.2); Collectable base now owns
+      drift movement (prefab-carried SOMovementParameters; Init captures spawnOrigin; AC sets position THEN Init).
+- [x] PlayerController.Collect(): same weapon → level up; different → switch keeping global level; extra life
+      clamps to 5; bomb clamps to 5. Death resets weapon to defaultWeapon Lv1 in Rebirth().
+
+## Done (assets, hand-authored YAML)
+- [x] Collectable/ExtraLife.prefab + BombPickup.prefab (+metas, pool rows hotPink/darkOrange).
+- [x] UIView_PauseMenu + UIView_GameOver prefabs wired (buttons public fields set in YAML).
+
+## Remaining (user, see editor-actions.txt)
+- [x] STEP 6: Input System asset FIXED (2026-12-01, second pass): WeaponSelect is now three PLAIN
+      bindings digit1/digit2/digit3 with empty action interactions. First fix used the full-name composite
+      `OneModifier(<Keyboard>,<Button>)` — but in package 1.20 OneModifierComposite is registered as an
+      INTERACTION, not a binding composite, so it threw "has no public field called '<Keyboard>'" at boot.
+      Plain bindings + ctx.control.name dispatch (InputController) is the version-proof design.
+- [x] Singleton quit-flag FIXED (2026-12-01): flag cleared before every Play via RuntimeInitializeOnLoad;
+      OnInit uses CurrentSafe ?? Instance + null guard; UI buttons use CurrentSafe?. (§2.5 robustness).
+- [ ] Play-mode test matrix below.
+
+## Open questions — RESOLVED in the grill (record answers here)
+- Victory view? -> No victory view; endless loop, game ends only on death (main.md literal).
+- Weapon switch keys? -> Keep 1/2/3 via InputController.OnWeaponSelect as a justified dev aid; Q/E removed.
+- Audio routing? -> All SFX/music calls live in ApplicationController handlers -> AudioController.
+
+## Test matrix for this task
+- ESC pauses/resumes with timeScale + pause view; gameplay input disabled while paused.
+- Die -> explosion FX, lives--, respawn 1s bottom-center + 1.5s blink grace, weapon reset MG lvl 1.
+- Lives 0 -> Game Over view; New Game restarts clean (pool ReturnAll verified).
+- Console clean booting Main AND any other scene (§2.5).

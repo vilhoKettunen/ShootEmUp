@@ -17,7 +17,7 @@ MonoBehaviour:
   bulletPrefab: {fileID: 3911284158991931837, guid: 365f3ab1d430f6a4aa80fe7ee8276876, type: 3}
   bulletMovement: {fileID: 11400000, guid: fcba76e5ed82666418870bba6f72d94e, type: 2}
   spawnOffset: {x: 0, y: 1}
-  fireInterval: 0.15
-  maxLevel: 5
-  baseDamage: 15
+  fireInterval: 1.6
+  maxLevel: 1
+  baseDamage: 10
   damagePerLevel: 0a0000000e000000130000001900000020000000

@@ -1,0 +1,41 @@
+===========================================================================
+TASK 11 — Boss, roster, drops, bombs, obstacles · What to learn (concepts)
+===========================================================================
+
+1. Inheritance & polymorphism, the way the teacher grades it (final_task.md topic list)
+   - `Enemy` provides: HP/TakeDamage/Die + firing loop skeleton + Move/GetAimDirection/Fire hooks.
+     Subclasses override ONLY what differs. The pool stores SpaceObject; spawning does Get<Enemy>(prefab);
+     the runtime type decides behavior — that is polymorphism in action (no `if (type == zigzag)` anywhere).
+   - Be ready to show BossEnemy's override list and explain why each override exists (exam question #1 likely).
+
+2. Template Method pattern (SpaceObject/Enemy)
+   - Base class defines the algorithm skeleton (OnTriggerEnter2D -> guards -> virtual OnCollision; Init ->
+     StartFiring -> FireRoutine -> Shoot); subclasses fill the slots. Recognize the term — it is exactly
+     what our collision spine is, and worth naming in review ("software architecture design patterns" criterion).
+
+3. Interface as capability vs base-class membership (IDamageable)
+   - Why not put TakeDamage on SpaceObject? Obstacles/Collectables must NOT be damageable; an interface says
+     "this object CAN take damage" without forcing it on everyone. `if (other is IDamageable d) d.TakeDamage(...)`
+     = capability probe, compile-checked (§2.3 rationale vs tags).
+
+4. Durability/balance math (why the numbers hang together)
+   - MG lvl1: 8 dmg x ~8 shots/s ≈ 64 dps -> Vulture (30 HP) dies in <1s, Tank (120) ~2s, Boss (800) ~12s at
+     full uptime; Laser trades rate for per-shot burst. Enemy bullet 10 vs player 50 HP = 5 hits per life.
+     Understand the dps -> time-to-kill chain so you can defend (or tune) any number in review.
+
+5. Data-driven enemy design (§2.8 philosophy at scale)
+   - Adding a 6th enemy type: new sprite, new SOMovementParameters asset, new pool row + colorID, maybe one
+     aim override — zero changes to WaveManager/spawning/collision. That extensibility claim is the
+     "easily extendable" course goal; prepare a concrete walkthrough for the presentation.
+
+6. Weighted drop tables & probability sanity
+   - Independent rolls per death (15%/5%/8%) mean multiple drops can coincide — fine here; understand why
+     guaranteed drops (Dropper/Tank) are flags checked BEFORE the roll, not part of it.
+
+7. Boss phase switching inside TakeDamage
+   - Overriding TakeDamage to add a threshold check shows base-call discipline: compute damage via base,
+     then inspect Health. Alternative (event + external watcher) rejected — simpler in-class state = justified.
+
+8. Screen-clear bomb iteration over the pool
+   - Enumerating active pooled objects (objectPrefabs keys where activeSelf && is Enemy) reuses the pool's
+     reverse map — a good example of why that second Dictionary exists (task-7 review item!).

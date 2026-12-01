@@ -1,0 +1,50 @@
+===========================================================================
+TASK 11 — Boss, roster, drops, bombs, obstacles · Code changes & why (§2.x refs)
+===========================================================================
+
+1. Enemy.cs additions: OnEnemyDied static event + score/contactDamage serialized fields + SpeedScale
+   - Die() raises OnEnemyDied(transform.position, score); ApplicationController adds score, spawns
+     explosion + drop rolls. WHY §2.7: enemy announces its death, controller decides consequences; the
+     enemy never references UI/audio/scoring. contactDamage read by PlayerController.OnCollision from the
+     typed Enemy reference (type check §2.3), replacing the hard-coded TakeDamage(1) placeholders (:367,:372).
+   - SpeedScale multiplies movement elapsed — the lap ramp knob; default 1 so nothing changes per-lap-0.
+
+2. New subclasses: EnemyZigzag, EnemyDropper; Falcon overrides GetAimDirection only
+   - Movement differences come from SOMovementParameters assets (data), aim differences from tiny
+     overrides. Tank/Vulture need NO new class — existing Enemy + different assets suffices (the data-driven
+     story for review: "new enemy type = zero C#" where behavior fits the base). WHY §2.2: one script per
+     prefab; extension via inheritance, never stacked scripts.
+
+3. BossEnemy : Enemy — the spec-mandated class
+   - Overrides: Move() (Target entry -> Sine traverse), StartFiring/Shoot (two-phase patterns), TakeDamage
+     (phase switch at 400/800 + health event for the boss bar). Firing uses Awaitable loop with a token,
+     matching teacher's Enemy firing changes in 10.md. Radial burst = 8 pooled bullets rotated k*45°; volley
+     = 5 fan offsets; aimed shot reads player position ONCE per shot (§2.6 — cached per shot, not per frame).
+   - WHY justified (main.md wording): base Enemy fires one bullet straight down on a fixed interval; boss
+     needs multi-pattern phase logic -> overriding is the clean extension, no new manager classes (§2.1:
+     don't add unnecessary classes).
+
+4. Obstacle.cs + Bullet.OnCollision obstacle branch
+   - Bullet touching Obstacle -> Return(this) regardless of owner (blocks both directions, confirmed);
+     player contact -> TakeDamage(2 from obstacle data). Obstacle stays NOT IDamageable — bullets pass
+     damage checks by type (`is IDamageable` fails for it) = §2.3 doing exactly its job.
+
+5. Drop rules in ApplicationController.Enemy_OnEnemyDied
+   - 15% weapon pickup (weighted type), Dropper/Tank guaranteed, 5% ExtraLife, 8% BombPickup; spawned at
+     death position from pool by colorID with slow Straight-down movement SO. WHY here §2.7: drops are game
+     rules reacting to an event — not enemy behavior (an enemy that "knows" it drops items would leak).
+
+6. Bombs as controller state, not a GameObject
+   - OnBombPressed -> Bombs--, HUD push, iterate pool's active SpaceObjects where `is Enemy e` ->
+     TakeDamage(200/250 boss), player SetInvulnerable(1s). No Bomb prefab (screen-clear effect via existing
+     explosion Effect at screen center or per enemy). WHY §2.4/§2.7: a bomb "object" would need no lifecycle;
+     state + rules belong to ApplicationController; grading rewards simple+justified over extra classes.
+
+7. Weapon SO retune + Spread multi-pellet in FireCurrentWeapon
+   - Confirmed table (MG 0.12s Sine-arch, Laser 0.45s Straight fast heavy, Spread 0.5s fan min(1+level,5)
+     pellets). Pellet loop rotates direction offsets — still ONE Bullet class (§2.2 + task-7 criterion "no
+     separate player/enemy bullet implementations"). fireRate stays PlayerController's responsibility per
+     teacher's explicit task-4 split; damage flows through SetOwnerAndDamage (§2.6: values passed once at fire).
+
+8. Prefab/SO authoring (Unity side) — everything from prefabs via pool rows + colorIDs, zero hand-placed
+   objects in scenes (§2.8); each new prefab exactly one script on ROOT (§2.2); trigger colliders ON (§collision spine).

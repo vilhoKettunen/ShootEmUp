@@ -1,0 +1,76 @@
+===========================================================================
+CODE REVIEW PREP — final_task.md requirements + what to focus on
+Final exam: 5 minutes, alphabetical order, peer review from classmates. Grading: 5 criteria x 20%
+(architecture / OOP / code quality / applied programming / code understanding), deductors -0.5..-1 for
+unexplained AI-ish code, copied solutions without own thought, needless complexity.
+===========================================================================
+
+## What the teacher rewards (read these two sentences twice)
+"Arvioinnissa ei keskitytä pelin graafiseen ulkoasuun tai viihdyttävyyteen, vaan erityisesti lähdekoodin
+laatuun, ohjelmistoarkkitehtuuriin, itsenäisesti toteutettuihin ohjelmointiratkaisuihin ja niiden
+ymmärtämiseen." + "hyvä programmer ymmärtää MIKSI software tulee rakentaa tietyllä tavalla."
+=> Simple + working + well-justified BEATS complex. Never present a feature you cannot explain line-wise.
+
+## 5-minute script (rehearse with timer; open all files in the editor BEFORE presenting)
+0:00-0:30 GAME INTRO — press New Game, pick Easy, show waves flying in + one explosion. Stop talking over gameplay.
+0:30-1:30 ARCHITECTURE — diagram on screen or spoken walk: ApplicationController (state+events hub),
+   InputController (all input), UIController/views, AudioController, SpaceObject hierarchy, plain-C# logic
+   layer (ObjectPool / MovementPatterns / Weapon / WaveManager / EnemyWavePlayer / WaveGenerator).
+   Key sentence: "logic classes are plain C# — no MonoBehaviour unless needed (§2.4) so they are testable and portable."
+1:30-2:30 OOP & QUALITY — show: SpaceObject template-method collision spine (OnTriggerEnter2D -> guards ->
+   virtual OnCollision); IDamageable capability interface + `is IDamageable d` type probe (no tags §2.3);
+   Weapon immutable + SOWeaponSpecs data/state split; single Bullet class owner-routing for both sides.
+2:30-4:30 INDEPENDENT SOLUTIONS (centerpiece = YOUR wave system):
+   - WaveGenerator code on screen: settings -> seeded weighted grid -> Texture2D pixels.
+   - EnemyWavePlayer next to the teacher's reference: "same pixel pipeline he specified — black empty,
+     rows bottom-to-top, colorID from PoolEntry — but the texture is generated, not authored."
+   - Justify: his own 8.md suggests JSON/no-editor level data; difficulty menu = player-facing design;
+     deterministic seed keeps waves 'scripted'; endless lap ramp satisfies 'jatkuu vaikeampana'.
+   - Second story (30-45s): BossEnemy — show the override list (Move, StartFiring/Shoot phases, TakeDamage
+     threshold) and say WHY extending Enemy is justified per spec wording.
+4:30-5:00 SELF-CRITIQUE — strengths: pooling + data-driven everything + event decoupling; next project:
+   unit tests for the pure classes (WaveGenerator/MovementPatterns/ObjectPool), more enemy variety,
+   shader background instead of two sprites.
+
+## Files to open ready in the editor (labels = what you say about them)
+ObjectPool.cs        Dictionary+Queue+color map, Get<T> constraint, Init/ResetObject hooks, ReturnAll
+MovementPatterns.cs  static pure functions, time passed in, SOMovementParameters data object
+Weapon.cs            ctor + get-only props + immutable IncreaseLevel (returns new), data/state split
+Bullet.cs            one class both sides, SetOwnerAndDamage chain, is/TryGetComponent routing (§2.3)
+SpaceObject.cs       template method: IsActive/IsAlive guards + virtual OnCollision/Die hooks
+Enemy.cs             firing loop skeleton + virtual Move/GetAimDirection/Shoot; OnEnemyDied event
+BossEnemy.cs         the justified subclass (overrides + phase logic)
+WaveGenerator.cs     seeded weighted procedural grid -> Texture2D (YOUR design decision — defend it)
+EnemyWavePlayer.cs   GetPixels32 pixel pipeline, black=empty, colorID->pool.Get, Awaitable+token
+WaveManager.cs       lap loop, CancellationToken cancel, OnWaveStarted/OnAllWavesFinished events
+InputController.cs   centralized input, SetGameplayInput, events out (why PlayerController is clean now)
+ApplicationController state hub: lives/score/bombs/pause, all event subscriptions += / -= symmetry
+
+## Questions to prepare answers for (teacher + peer reviewers WILL ask)
+1. Why Dictionary AND Queue in the pool? Why two Dictionaries (prefab->queue AND instance->prefab)?
+2. What does `where T : SpaceObject` guarantee and what happens without it?
+3. Why are Init()/ResetObject() hooks better than the pool knowing each object's fields?
+4. What makes MovementPatterns functions 'pure' and why does that matter for reuse/testing?
+5. Why is Weapon immutable (IncreaseLevel returns a new instance)? Why does switching weapons keep the level?
+6. Show how a collision decides 'who hits whom' WITHOUT tags — what does `is` give you a tag never can?
+7. Why events instead of direct references between Enemy and ApplicationController? Who unsubscribes where?
+8. Awaitable vs coroutine: what breaks if you forget the CancellationToken when returning to menu?
+9. Your waves are random — how are they still 'scripted'? (seed; same settings => same sequence)
+10. Why did YOU choose procedural generation over authored textures? (teacher's JSON suggestion; difficulty menu)
+11. Which methods does BossEnemy override and why can't data assets alone express the boss?
+12. Where do lives/score/bombs live and why not in PlayerController? (§2.7 responsibility split)
+13. What happens if I start your game from an EMPTY scene? (RuntimeInitializeOnLoadMethod + Resources — §2.5)
+14. Name one thing you'd change next project and WHY it's a real weakness (self-critique criterion).
+
+## Separating template vs own work (final_task.md explicit requirement)
+Course template: ApplicationController/UIController/AudioController skeletons, SingletonMono, UiView system,
+SimpleSpriteAnimator, CameraHelper, EassingFunctions, InputSystem_Actions, MusicPlayList.
+Your work: SpaceObject hierarchy + Bullet/Enemy/Collectable/Effect, ObjectPool (+colorID), MovementPatterns,
+Weapon/SO assets, WeaponPickup payloads, InputController events additions, full state machine in AppController,
+wave system (EnemyWave/SOWaveSequence/WaveManager/EnemyWavePlayer/WaveGenerator/difficulty view), enemy roster,
+BossEnemy, bombs/lives/score/HUD views, drops. Say this split out loud once during architecture minute.
+
+## Practice drill (do twice before the day)
+- Run the timer; if over 5 min cut the OOP minute to one example, never cut the wave-system minute.
+- Have the build running on your machine beforehand; New Game must reach first wave in <10s (no waiting).
+- Ask a friend to fire questions 8/9/10 cold — those are the deviation-explanation ones.

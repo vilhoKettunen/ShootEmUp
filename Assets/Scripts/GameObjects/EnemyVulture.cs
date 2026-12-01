@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// Enemy ship: a small VULTURE fighter that drifts down the screen with a
@@ -59,13 +59,14 @@ public class EnemyVulture : Enemy
     {
         if (!initialized || !IsActive) return;
 
-        elapsed += Time.deltaTime;
+        elapsed += Time.deltaTime * SpeedScale; // lap ramp scales movement speed
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
     }
 
-    /// <summary>Per-frame: advance the movement.</summary>
+    /// <summary>Per-frame: advance the movement + off-screen recycle.</summary>
     private void Update()
     {
         Move();
+        UpdateDespawn();
     }
 }

@@ -1,0 +1,44 @@
+TASK 8 — Enemy waves: procedural texture-grid spawner · Dev Actions
+STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
+
+## Teacher's spec (from 8.md) — implemented byte-for-byte in spirit
+- Waves = grids; color = unique object ID; black = empty; rows bottom->top = time steps.
+- RowInterval 0.5s default; DelayBeforeWave 3f default; spawn via CameraHelper.GetSpawnPositionAbove.
+- PoolEntry.ColorID + EnemyWave [Serializable] + SOWaveSequence SO + WaveManager + EnemyWavePlayer.
+- Teacher allows non-editor wave data — our procedural generator follows exactly that.
+
+## Done (code)
+- [x] PoolEntry.ColorID; ObjectPool.Register/RegisterColor/GetSpaceObjectOfColor, alpha forced 255.
+- [x] Logic/EnemyWave.cs ([Serializable], plain C# §2.4): WaveTexture, RowInterval, DelayBeforeWave.
+- [x] ScriptableObjects/SOWaveSequence.cs + Resources/WaveSequence.asset (waves: [] → generator fallback).
+- [x] Logic/EnemyWavePlayer.cs: GetPixels32 bottom->top, black skip, pool.Get, Awaitable + CancellationToken,
+      OnSpawned event so AC applies lap SpeedScale + subscribes enemy death events.
+- [x] Logic/WaveManager.cs: StartWaves(WaveDifficultySettings, bossColorID); 6 waves + boss per lap;
+      events OnWaveStarted/OnBossWaveStarted/OnLapFinished; ramp RowInterval×0.8 floor .25s, SpeedScale×1.15 cap 2.
+      Launched via NEW Helper/AsyncRunner.cs (2026-12-01): Unity 6000.5.10f1 has Awaitable but no
+      `.Coroutine()` launcher (separate assembly), so a SingletonMono coroutine host polls task.IsCompleted.
+- [x] Logic/WaveGenerator.cs: seeded System.Random → Texture2D from weights/density (reproducible "scripted" run).
+- [x] WaveDifficultySettings (Easy/Normal/Hard presets + sliders) and UiViewDifficulty.prefab wired.
+- [x] ApplicationController: loads WaveSequence, builds WaveManager inside pool guard, subscribes 3 wave events,
+      HUD level counter = wave index+1; authored SO path honored when Waves list non-empty.
+
+## Done (assets, hand-authored YAML)
+- [x] PoolSpaceObjects.asset: 15 rows with distinct ColorIDs (black never used).
+- [x] UIView_Difficulty.prefab + UI.prefab UiViewsList row.
+
+## Remaining (user, see editor-actions.txt)
+- [ ] Open project → Unity import pass; fix any red guid errors immediately.
+- [ ] ApplicationController.Main Camera slot in Main.unity if empty (STEP 1).
+- [ ] Play-mode test matrix (STEP 7): colors spawn right prefabs; lap 2 faster; boss = wave 7.
+
+## Open questions — RESOLVED in the grill
+- Texture pipeline or direct row list? -> Keep teacher's pixel pipeline, generate texture in code.
+- Who authors waves? -> Generator; menu controls chances (teacher allows non-editor data).
+- Boss placement? -> Fixed final wave of every lap; pool instance reused each lap (ResetObject restores).
+- After boss? -> Endless loop harder (main.md literal); no victory view.
+
+## Test matrix
+- Easy preset: sparse spawns, correct colors spawn correct prefabs from pool.
+- Black rows produce pauses exactly RowInterval long; empty wave = just delay.
+- StopWaves mid-wave returns everything cleanly (ReturnAll), menu re-entry has zero leftover enemies.
+- Second lap visibly faster; boss appears as wave 7 both laps.

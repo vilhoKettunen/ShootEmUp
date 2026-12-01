@@ -1,0 +1,41 @@
+TASK 9 — Effects, UI views, audio/VFX · Dev Actions
+STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
+
+## Teacher's brief (9.md) — compliance notes
+- SimpleSpriteAnimator replaces Animator workflow; delegates after animation = no cross-class deps.
+- ObjectPool color-ID lookup (RegisterColor + GetSpaceObjectOfColor<T>, alpha 255) verified against snippet.
+- Effect : SpaceObject with cached SimpleSpriteAnimator (§2.6 cache in Awake).
+
+## Done (code)
+- [x] ApplicationController.ShowEffect(Color32, Vector3): GetSpaceObjectOfColor<Effect> → position →
+      SpriteAnimator.Play(false, null, Return-callback). Explosion on every enemy death + player death;
+      pickup sparkle greenYellow on every drop spawn. WHY §2.7: VFX glue = controller, not Enemy/Collectable.
+- [x] AudioController used via existing API only (no class leak §2.1): PlaySoundEffect(clip, vol, pitch),
+      PlayTrack by name; music ONLY from AC handlers — MenuIntro menu / Track1 run / BattleIntro boss / Jing3 lap.
+      All SFX route through the single FX clip Laser_Shoot_1 with pitch flavor MG 1.0 / Laser .75 / Spread 1.15.
+- [x] UiViewHud extended: weapon/level/health/score("0000000" D7)/lives/bombs + SetBossBarVisible/UpdateBossHealth.
+      HUD is PUSH-only: AC handlers call it; game objects never touch UI (§2.7).
+- [x] NEW UiViewPauseMenu.cs (Resume/New Game/Quit → ResumeGame/StartNewGame/QuitGame) and UiViewGameOver.cs
+      (Main Menu/Quit + final score + lap label). Pause sets Time.timeScale 0/1 via AC.PauseGame.
+
+## Done (assets, hand-authored YAML — no editor authoring needed)
+- [x] Effects/EffectExplosion.prefab: child AnimatorFrames + SimpleSpriteAnimator (8 frames effects_001..017,
+      12.5 fps), Effect.SpriteAnimator wired; pool row colorID orangeRed(255,69,0).
+- [x] Effects/EffectPickup.prefab: 5 frames effects_018→014; pool row greenYellow(173,255,47).
+- [x] UIView_PauseMenu / UIView_GameOver / UIView_Difficulty prefabs + metas; UI.prefab UiViewsList now 5 rows.
+- [x] UIView_HUD extended: Text_Score/Text_Lives/Text_Bombs + BossBar>BossHealthSlider wired to bossBarRoot/slider.
+
+## Remaining (user, see editor-actions.txt)
+- [ ] STEP 4 UI sanity pass: UiViewsList shows 5 rows, no "Missing" fields; drag child if any.
+- [ ] Optional decorative ScrollingBackground in Main scene (§2.5: decorative only — skip if time tight).
+- [ ] Play-mode test matrix below.
+
+## Open questions — RESOLVED in the grill
+- New audio clips? -> No: reuse + pitch-shift; explosion frames from existing sprites. Pickup SFX later if wanted.
+- Victory view? -> Skipped (endless loop decision). Difficulty menu view is our added view instead.
+
+## Test matrix
+- Kill enemy -> explosion plays once then returns to pool (watch pool, no leak after 100 kills).
+- Player death uses same explosion color; pickup sparkle on every collect.
+- Music: MenuIntro on boot, Track1 on New Game, Jing3 on boss wave, return handled by ReturnToMenu.
+- Pause view shows/hides with timeScale 0/1; Game Over shows score "0000000" + lap reached.

@@ -1,0 +1,326 @@
+===========================================================================
+FINAL PLAN & CHECKLIST — Shoot 'em up course project finalization
+Target: everything required by the raw course docs (raw_documentation_from_school_site)
+plus the code-review prep. Deadline: source .zip to Learni Sun 13 Dec 2026, 00.00.
+All decisions below were grilled and confirmed (see "Confirmed decisions").
+===========================================================================
+
+---------------------------------------------------------------------------
+A. CONFIRMED DESIGN DECISIONS (the contract — do not drift from these)
+---------------------------------------------------------------------------
+Scope: full main.md spec minus UniRx, wingman, victory view.
+
+WAVE SYSTEM (course task 8, our centerpiece):
+- Keep the teacher's pixel pipeline verbatim: EnemyWavePlayer reads Texture2D.GetPixels32(),
+  black = empty, rows bottom->top = time steps, spawn via CameraHelper.GetSpawnPositionAbove.
+- The wave Texture2D is GENERATED IN CODE from difficulty settings (procedural), not authored PNGs.
+  Justification for the teacher: he explicitly suggests JSON/no-editor wave data; we keep his
+  pipeline and make its DATA procedural. Simple + justified beats complex.
+- Difficulty menu at New Game: preset Easy/Normal/Hard + per-enemy spawn weights (5 types + obstacle)
+  + density (spawn cells per row) + RowInterval. Settings apply to the run only (no PlayerPrefs).
+- Wave sequence per lap: 6 procedural waves + wave 7 = boss (fixed, not random). Endless loop.
+- Lap ramp after each full lap: RowInterval x0.8 (floor 0.25s), enemy movement speed x1.15 (cap 2x),
+  weights shift toward tougher types. Game ends ONLY on player death (main.md literal reading).
+
+ENEMIES (>=5 basic types, data-driven; no new C# classes except the boss):
+- Vulture:   Sine drift, slow, fires straight down every 1.5s, HP 30,  score 100
+- Falcon:    Eased dive, fast, aims at player, fires every 2s,          HP 60,  score 150
+- Tank:      Straight slow, never fires, contact damage 2,             HP 120, score 300
+- Zigzag:    fast diagonal entry (direction +/-x), sideways shots 1.2s, HP 25,  score 200
+- Dropper:   MoveToTarget hover point, never fires, guaranteed drop,   HP 40,  score 250
+- Boss:      see below. Enemy bullets deal 10 damage; contact damage per type 1-2.
+
+BOSS (BossEnemy : Enemy — the polymorphism story):
+- startHealth 800, HUD boss HP bar. Pool instance reused every lap (ResetObject restores HP+phase).
+- Movement: MoveToTarget entry to hover point (~top third), then Sine side-to-side traverse.
+- Phase 1 (HP > 50%): spread volley of 5 pellets every 1.5s + aimed single shot every 2.5s.
+- Phase 2 (HP <= 50%): same patterns at ~1.5x rate + radial burst of 8 bullets every 3s.
+- Score 2000. Bomb deals 250 to it (other enemies 200).
+
+WEAPONS (trim to 3 + bombs; levels scale damage AND one other property):
+- MachineGun: interval 0.12s, 1 bullet, Sine arch (amp 0.4, freq 3), dmg {8,11,14,18,22}
+- Laser:      interval 0.45s, 1 bullet, Straight speed 18,           dmg {30,40,52,66,84}
+- Spread:     interval 0.5s, pellets = min(1+level,5) fan via +/-x directions,
+              Sine (amp 1.2), dmg {9,12,15,18,22} per pellet
+- Plasma/Orbital assets stay unused; weaponSpecs list shrinks to the 3.
+
+BOMBS: screen-clear ~200 damage to every enemy on screen (boss 250), player invulnerable 1s while
+it resolves. Start 2 bombs, max 5. Bomb pickup drop chance ~8%. Fire key = B (new input action).
+Bomb pickup sprite: user will route a sprite when the prefab step comes.
+
+LIVES / DEATH / RESPAWN (teacher's task-10 model):
+- Lives in ApplicationController: StartLives 3, MaxLives 5; +1 life per 10 000 points (plain-event rule).
+- Per-life HP on player = 50 (HUD shows lives icons + small HP number — our justified addition).
+- Death: explosion Effect, weapon resets to starting type (MG) level 1, lives--, respawn 1s later
+  at bottom-center of camera view via pool color Color.royalBlue, then 1.5s invulnerability (blink).
+- Lives 0 -> Game Over view. Player is POOLED like everything else.
+
+POWER-UP DROPS: on enemy kill ~15% chance weapon pickup; Dropper + Tank guaranteed; extra-life
+pickup ~5%. Applied inside PlayerController.Collect(): same type = level up, different = switch
+keeping the global level. Bomb pickup per above.
+
+OBSTACLES: scrolling indestructible obstacle (Straight movement asset down), its own pool colorID,
+spawned by the generator as extra cells. Contact damage 2 to player; BLOCKS bullets in BOTH
+directions (bullets return to pool on touching it). Not IDamageable.
+
+HUD/VIEWS: HUD = lives icons + HP number, weapon name + level, bombs, score "0000000", wave text.
+Views: Main menu (+ difficulty settings), Pause (Resume / Main Menu), Game Over (Retry / Main Menu).
+No victory view. Scrolling starfield background (decorative scene content — allowed by §2.5).
+
+AUDIO/VFX: pitch-shift Laser_Shoot_1 per weapon (zero new clips); explosion Effect sprite cut from
+enemy sprites, pool color orangeRed; pickup sparkle Effect; music Track1 on gameplay, MenuIntro on
+menu, started ONLY via AudioController calls from ApplicationController event handlers (§2.7).
+
+CLEANUP: delete SpawnTestObjects/SpawnEnemy/SpawnCollectables + their serialized fields and the
+TestDummy class+prefab (UI leak in enemy code). Weapon-switch keys 1/2/3 kept but moved through
+InputController as a justified dev aid; Q/E level debug keys removed.
+
+---------------------------------------------------------------------------
+B. CODE CHANGES — file by file, what / how / why (rule refs = AGENTS.md §2.x)
+---------------------------------------------------------------------------
+
+--- STEP 1: HARDENING PASS (fixes first; nothing new depends on broken wiring) ---
+
+Assets/Prefabs/Enemies/EnemyVulture.prefab, EnemyFalcon.prefab, TestDummy.prefab, GameObject.prefab
+- Unity action: set BoxCollider2D "Is Trigger" ON. WHY: every handler is OnTriggerEnter2D
+  (SpaceObject.cs:122); with IsTrigger 0 player<->enemy contact never fires at all.
+
+Assets/Prefabs/Enemies/GameObject.prefab — DELETE this malformed prefab and its PoolSpaceObjects row.
+- WHY: script lives on a child ("EnemyVulture 1"), ObjectPool.Register requires it on the ROOT
+  (ObjectPool.cs:54) -> boot error. Vulture already covers that behavior.
+
+Assets/Resources/PoolSpaceObjects.asset — remove the duplicate EnemyBulletBasic row (listed twice,
+guid 365f3ab1..., sizes 20 and 10). WHY: duplicate-registration warning fires at boot (§2.8 hygiene).
+
+Assets/Scripts/GameObjects/Bullet.cs (:163-164)
+- Cache `SpriteRenderer` in Awake (private readonly field) and cache the Camera reference once
+  (from ApplicationController or Camera.main in Awake). WHY: per-frame GetComponent + Camera.main
+  violates §2.6; cached-once is exactly what the rule demands.
+
+Assets/Scripts/GameObjects/WeaponPickup.cs (:53, :90)
+- Remove both FindObjectOfType<PlayerController>() calls. Collectable.OnCollision already holds the
+  player reference from the type check — pass it through (Collect(player) / payload handed to
+  PlayerController.Collect). WHY: §2.6 (Find) + §2.7 (a collectable must not hunt for the player).
+
+--- STEP 2: INPUT + EVENTS + GAME STATE (course task 10) ---
+
+Assets/Settings/InputSystem_Actions.cs (+ .asmf asset)
+- Regenerate via the Unity Input Actions editor (NOT by hand): add actions Pause (ESC), Bomb (B),
+  WeaponSelect (1/2/3). WHY: Pause per teacher's InputController; Bomb for bombs; weapon keys moved
+  out of PlayerController.
+
+NEW Assets/Scripts/InputController.cs
+- `public class InputController : SingletonMono<InputController>` — exactly the teacher's task-10
+  reference: delegates MoveHandler(Vector2), ButtonFireDownHandler(bool), ButtonPausePressedHandler(),
+  plus WeaponSelectHandler(int) and BombPressedHandler(); events OnMove/OnFireDown/OnPausePressed/
+  OnWeaponSelect/OnBombPressed; SetGameplayInput(bool enabled); OnDestroy Disables+Disposes controls.
+- WHY: §2.1 names it, §2.7 centralizes input; PlayerController must stop reading InputSystem_Actions.
+
+Assets/Scripts/PlayerController.cs
+- Remove `controls` field + all InputSystem_Actions subscriptions (:42, :66-85) and HandleTestHooks
+  keyboard block (:255-271). Subscribe instead: InputController.Instance.OnFireDown/OnMove (teacher's
+  exact pattern), OnWeaponSelect -> SetWeapon(weaponSpecs[i]).
+- Remove AudioController.Instance.PlaySoundEffect call (:179). Shooting raises a static event
+  OnPlayerFired(Vector3 position) — ApplicationController listens and calls AudioController (§2.7).
+- Add static events per teacher's list: PlayerDiedHandler(Vector3), HealthHandler(int,int),
+  WeaponChangedHandler(Weapon) + OnPlayerDied/OnPlayerHealthChanged/OnPlayerDied/OnWeaponChanged,
+  invoked from TakeDamage/Die/SetWeapon/SetLevel.
+- Remove UiViewHud.Instance calls (:216,:245): HUD updates happen in ApplicationController handlers
+  (game state/UI ownership §2.7). UI push stays out of the player class.
+- Add: IsInvulnerable flag + SetInvulnerable(float seconds); Die() raises OnPlayerDied(position) and
+  stops firing; ResetObject()/Init() reset weapon to defaultWeapon spec, level 1, HP 50, position.
+- Collect(Collectable): APPLY payload now — WeaponPickup -> same type IncreaseLevel / different type
+  SetWeapon keeping currentLevel; ExtraLife -> ApplicationController.AddLives(1); BombPickup -> AddBomb(1).
+
+NEW Assets/Scripts/GameObjects/ExtraLife.cs + BombPickup.cs (both : Collectable)
+- Tiny payload carriers, one script per prefab (§2.2). WHY: type-based payloads (§2.3), no tags.
+
+Assets/Scripts/ApplicationController.cs — the big rewrite of the state layer:
+- DELETE test scaffolding (:30-50 fields, SpawnTestObjects :129-160, SpawnTestCollectables :180,
+  SpawnEnemy :225, debugText, enableTestSpawns) — §2.8 cleanup once waves replace it.
+- Add (teacher's task-10 shape): TotalScore, StartLives=3, MaxLives=5, isPaused, Lives property;
+  Bombs count; Init() loads PoolSpaceObjects + WaveSequence settings asset, builds WaveManager/
+  EnemyWavePlayer, subscribes PlayerController.OnPlayerDied / Enemy.OnEnemyDied /
+  WaveManager.OnWaveStarted / OnAllWavesFinished (+ unsubscribe in OnDestroy — mandatory symmetry).
+- StartNewGame(): Lives=3, Bombs=2, TotalScore=0, HUD update, SetGameplayInput(true), SpawnNewPlayer()
+  (async Awaitable 1s, pool color royalBlue), waveManager.StartWaves(), subscribe OnPausePressed.
+- TogglePauseGame(): timeScale 0/1 + SetGameplayInput + ShowUiView<UiViewPauseMenu>/Hide.
+- ReturnToMainMenu(): StopWaves, timeScale=1, SetGameplayInput(false), ObjectPool.ReturnAll(), menu view.
+- GameOver(): show UiViewGameOver, unsubscribe pause. Enemy_OnEnemyDied: explosion Effect + score+=
+  (score values from the enemy via the event) + HUD update. PlayerController_OnPlayerDied: explosion,
+  lives-- with >0 check done BEFORE decrement (fix teacher's off-by-one), respawn or GameOver.
+- Audio routing: handlers call AudioController.PlaySoundEffect(pitch-shifted shoot clip per weapon),
+  explosion SFX, pickup SFX, PlayMusic("Track1"/"MenuIntro"). WHY §2.7: audio lives here/AudioController.
+
+--- STEP 3: WAVE SYSTEM (course task 8 — procedural) ---
+
+Assets/Scripts/GameObjects/PoolEntry.cs
+- Add `public Color32 ColorID = new Color32(0,0,0,255);` (teacher's exact field). Assign distinct
+  RGB ids in PoolSpaceObjects.asset for every row: player, each enemy type, obstacle, pickups,
+  effects. WHY: unique ID lookup the teacher asked for; alpha forced 255 on keys (his rule).
+
+NEW Assets/Scripts/Logic/EnemyWave.cs ([Serializable], plain C#): Texture2D WaveTexture;
+float RowInterval = 0.5f; float DelayBeforeWave = 3f. — teacher's class verbatim.
+
+NEW Assets/Scripts/ScriptableObjects/SOWaveSequence.cs — CreateAssetMenu "Game/Wave Sequence",
+List<EnemyWave> Waves. Loaded via Resources.Load<SOWaveSequence>("WaveSequence"). Teacher verbatim.
+
+NEW Assets/Scripts/Logic/WaveManager.cs (plain C#, NOT MonoBehaviour — §2.4):
+- ctor(SOWaveSequence, EnemyWavePlayer); async Awaitable StartWaves() with CancellationTokenSource;
+  loop laps; OnWaveStarted?.Invoke(index); await DelayBeforeWave + PlayWave(wave, token);
+  catch OperationCanceledException; StopWaves() -> Cancel(). Lap ramp: RowInterval *=0.8 (floor .25),
+  speed multiplier passed to wave player, weights shift per lap. OnAllWavesFinished fires each lap end.
+
+NEW Assets/Scripts/Logic/EnemyWavePlayer.cs (plain C#): ctor(ObjectPool, Camera, SOPoolSpaceObjects);
+async Awaitable PlayWave(EnemyWave wave, CancellationToken token) — GetPixels32 loop bottom-left->right,
+FindPrefab(color) skipping black, pool.Get(prefab), position via GetSpawnPositionAbove(x, texture.width),
+await RowInterval per row. Teacher verbatim.
+
+NEW Assets/Scripts/Logic/WaveGenerator.cs (plain C# — OUR procedural layer):
+- Input: WaveDifficultySettings (preset + per-enemy weights + density + RowInterval). Output: a
+  Texture2D built with SetPixels32 from a seeded System.Random grid (16 wide x N tall), black empty,
+  colorID cells chosen by weighted pick; obstacle cells at low frequency. Deterministic per seed so a
+  run is reproducible ("scripted waves" — the sequence is fixed once generated).
+- Boss wave texture = single boss-color cell center-bottom row (fixed, not random).
+- WHY plain C#: testable without Unity (§2.4); review story: "same pixel format as the teacher's
+  textures, but the data comes from difficulty settings instead of the editor".
+
+NEW Assets/Scripts/UI/Views/UiViewDifficulty.cs (+ prefab, added to UI.prefab UiViewsList)
+- Preset dropdown (Easy/Normal/Hard), weight fields per enemy + obstacle, density field, RowInterval.
+  "Start" button -> ApplicationController.StartNewGame(settings). In-memory only.
+
+--- STEP 4: ENEMY ROSTER + OBSTACLE ---
+
+Assets/Scripts/GameObjects/Enemy.cs — small additions:
+- static event EnemyDiedHandler(Vector3 position, int score) raised in Die(); [SerializeField] score;
+  [SerializeField] contactDamage (used by PlayerController.OnCollision via typed read);
+  Shoot() uses weapon.GetDamageForLevel(1) still; GetAimDirection default down stays.
+- Movement speed multiplier hook: `public float SpeedScale` applied to movement elapsed — WaveManager
+  sets it per lap (the "harder/faster" ramp). WHY §2.4/§2.7: enemy owns its own state only.
+
+NEW Assets/Scripts/GameObjects/EnemyZigzag.cs, EnemyDropper.cs (: Enemy) — override Move() using the
+existing MovementPatterns dispatcher (Straight diagonal / Target hover). WHY inheritance+data (§2.2):
+no branching on "which enemy" anywhere; Falcon gains aimed fire by overriding GetAimDirection ->
+direction to player reference passed from ApplicationController? NO — keep it local: PlayerController
+exposes a static Instance/current position property the enemy reads (cached per shot, not per frame).
+
+Prefabs + SO assets (Unity work): EnemyTank (Straight slow SO, no weapon), EnemyZigzag (diagonal SO),
+EnemyDropper (Target SO), Obstacle (Straight down SO, BoxCollider2D trigger ON, Rigidbody2D none —
+player/bullet RB triggers it). Each: one script on ROOT (§2.2), colorID row in PoolSpaceObjects.
+
+Assets/Scripts/GameObjects/Obstacle.cs + Bullet.OnCollision: bullet returning path already exists;
+add `other is Obstacle` -> Return(this) for BOTH owner sides (blocks both directions). Player contact
+damage 2 via its OnCollision. WHY §2.3: type check, no tags.
+
+--- STEP 5: POWER-UPS + BOMBS + DEATH LOOP ---
+
+Assets/Scripts/GameObjects/WeaponPickup.cs — payload application moves to PlayerController.Collect;
+WeaponPickup keeps exposing Specs (the SO) as its payload data. Drop logic lives in
+ApplicationController.Enemy_OnEnemyDied (15% roll, guaranteed for Dropper/Tank, 5% extra life, 8% bomb):
+fetch pickup via pool colorID, position at the dead enemy's position, movement = Straight slow down.
+
+NEW Assets/Scripts/GameObjects/BombEffect? NO — bomb = ApplicationController handler:
+OnBombPressed -> if Bombs>0: Bombs--, HUD update, foreach active Enemy in pool (ObjectPool exposes an
+ActiveObjects enumeration or WaveManager tracks them) TakeDamage(200/250 boss), player invulnerable 1s.
+WHY state-owned here (§2.7): bombs are game state, not a GameObject behavior.
+
+Weapon SO assets: retune the 3 kept weapons to the confirmed table (fireInterval/damage arrays);
+MG bullet movement SO -> Sine amp .4 freq 3; Laser Straight speed 18; Spread bullets get fan offsets —
+Spread multi-pellet: PlayerController fires N pellets per shot with rotation offsets in directions,
+still one Bullet class.
+
+--- STEP 6: BOSS ---
+
+NEW Assets/Scripts/GameObjects/BossEnemy.cs (: Enemy):
+- Override Move() (Target entry then Sine traverse via MovementPatterns + phase-tuned amplitude/freq),
+  override StartFiring/Shoot for the two-phase pattern set (volley of 5 = 5 pooled bullets at fan
+  angles; aimed shot uses player position; radial burst = 8 bullets at k*45°). CancellationToken or
+  coroutine per teacher's firing-cancel guidance.
+- Phase switch at HP<=400 inside TakeDamage override; raises Enemy.OnEnemyDied with score 2000 which
+  ApplicationController treats as "lap boss defeated" (loop continues faster — main.md literal).
+- WHY extends Enemy: spec demands exactly this justification; review centerpiece #2.
+
+NEW Assets/Prefabs/Enemies/EnemyBoss.prefab + weapon SOs for its bullet patterns + pool row colorID
+(yellow in the teacher's diagram). Boss HP bar: small Slider/Image on HUD prefab, updated by
+ApplicationController when boss is alive (OnWaveStarted with boss index -> subscribe health events).
+
+--- STEP 7: UI VIEWS + VFX + AUDIO + STARFIELD ---
+
+NEW Assets/Scripts/UI/Views/UiViewPauseMenu.cs + UiViewGameOver.cs (: UiView) — teacher's reference
+shape (buttons wired in Awake, Hide() then ApplicationController call). Prefabs added to UI.prefab list.
+Assets/Scripts/UI/Views/UiViewHud.cs — extend: TextScore ("0000000"), LivesParent children toggling,
+bomb count, wave text (hidden at Awake like teacher's), HP number, boss bar fields.
+
+Effect prefabs (Unity): EffectExplosion (SimpleSpriteAnimator child, Loops=1, DestroyAfterLoops off —
+pool Return via callback), EffectPickup sparkle; pool rows with colorIDs orangeRed / pickup color.
+ApplicationController.ShowEffect(colorID, position) per teacher's snippet.
+
+AudioController: add PlayMusic(name) call sites from ApplicationController (menu/gameplay); pitch-shift
+helper for shoot SFX per weapon (AudioSource.pitch set on the SFX source before PlaySoundEffect).
+
+Background starfield: NEW Assets/Scripts/Helper/ScrollingBackground.cs — decorative MonoBehaviour in
+the scene moving a tiling sprite; §2.5 allows scripted decorative scene content because NO functional
+part depends on it. Keep it dumb-simple (one Update, cached transform).
+
+--- STEP 8: BUILD + SUBMISSION ---
+- Play-mode matrix test (see FINAL-CHECKLIST.txt). Build Windows player, smoke-test.
+- Zip Assets/Scripts WITH folders as Kettunen_Vilho_shootemup.zip (Dec 13 deadline).
+- Co-compile meaningful sources into one PDF for Learni.
+- Draft the 5-min code-review script (see section D).
+
+---------------------------------------------------------------------------
+C. WHAT YOU MUST DO YOURSELF IN THE UNITY EDITOR (I cannot click for you)
+---------------------------------------------------------------------------
+1. Input Actions asset: add Pause(ESC)/Bomb(B)/WeaponSelect(1/2/3) in the editor, save + regenerate.
+2. Toggle IsTrigger on enemy prefabs; delete GameObject.prefab + duplicate pool row; assign colorIDs.
+3. Create prefabs: EnemyTank, EnemyZigzag, EnemyDropper, Obstacle, EnemyBoss, EffectExplosion,
+   EffectPickup, ExtraLife, BombPickup — each ONE script on the ROOT + collider/RB per rules (§2.2).
+4. Create SO assets: movement SOs for new types, retuned SOWeaponSpecs x3, SOWaveSequence asset in
+   Resources named "WaveSequence", pool rows for everything new.
+5. UI: extend UIView_HUD (score/lives/bombs/wave/HP/boss bar), create UIView_PauseMenu,
+   UIView_GameOver, UIView_Difficulty prefabs; add all to UI.prefab UiViewsList.
+6. Route bomb pickup sprite when the time comes (your call). Source explosion sprite frames from
+   existing enemy sprites. Add scrolling starfield GameObject to Main scene.
+7. Playtest each step's matrix before moving on; keep console clean (§2.5 boot-from-any-scene check:
+   run map.unity too — it must start error-free).
+
+---------------------------------------------------------------------------
+D. CODE REVIEW PREP (final_task.md) — 5 minutes, alphabetical order exam
+---------------------------------------------------------------------------
+Structure (teacher's timing):
+- 30s game intro: show gameplay with waves + boss appearing.
+- 1min architecture: ApplicationController (state/events hub), InputController (input central),
+  UIController/views, AudioController, SpaceObject hierarchy, plain-C# logic layer (ObjectPool,
+  MovementPatterns, Weapon, WaveManager/EnemyWavePlayer/WaveGenerator) — say WHY plain C# (§2.4).
+- 1min OOP & quality: SpaceObject template-method collision spine; IDamageable capability interface;
+  Weapon immutability + data/state split (SOWeaponSpecs vs Weapon); Bullet single class owner-routing.
+- 2min independent solutions — YOUR CENTERPIECE: the procedural wave system. Mitä: difficulty menu ->
+  WaveGenerator -> Texture2D pixels -> EnemyWavePlayer spawns from pool by colorID. Miten: async/await
+  + CancellationToken, weighted random with seed, RowInterval timing. Miksi: keeps the teacher's pixel
+  pipeline AND editor-free level data (his own JSON suggestion), difficulty as player-facing design.
+  Second story: BossEnemy multi-phase polymorphism (override Move/firing; phase switch in TakeDamage).
+- 30s self-critique: strengths = pooling + data-driven everything + event decoupling; improve next =
+  unit tests for pure classes, more enemy variety, shader-based background.
+
+Questions to be ready to answer (also in task docs):
+- Why Dictionary+Queue in the pool? Why where T : SpaceObject? What do Init/ResetObject hooks prevent?
+- Why is MovementPatterns static/pure and time passed in? What makes a function pure?
+- Why Weapon immutable (IncreaseLevel returns new)? Why level kept on weapon switch?
+- Why no tags — what does `is IDamageable d` give you that a tag cannot?
+- Why events instead of direct references? Who unsubscribes and where (§ += / -= symmetry)?
+- Why Awaitable+CancellationToken instead of coroutines? What breaks if you forget StopFiring?
+- Why is WaveGenerator plain C# and how would you unit-test it without Unity?
+- Why does the boss justify its own class (spec wording) — which methods does it actually override?
+- Where is game state owned, and why doesn't PlayerController touch audio/UI anymore?
+
+---------------------------------------------------------------------------
+E. WHAT YOU SHOULD LEARN FROM THIS (course-concept map)
+---------------------------------------------------------------------------
+- async/await + Awaitable + CancellationToken vs coroutines (task 6/8/10 core).
+- Static/pure functions & parameter objects (MovementPatterns, WaveGenerator testability).
+- Data-driven design: ScriptableObject assets vs code branches (§2.8 philosophy).
+- Template Method: SpaceObject guards + virtual hooks; polymorphism via BossEnemy overrides.
+- Events/delegates as decoupling (+ the +=/-= lifecycle discipline).
+- Generic collections & constraints (ObjectPool Get<T>).
+- Interface-as-capability (IDamageable) vs type checks vs tags (§2.3 rationale).
+- Singleton + RuntimeInitializeOnLoadMethod bootstrap and scene independence (§2.5).

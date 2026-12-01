@@ -1,0 +1,36 @@
+===========================================================================
+TASK 9 — Effects, views, audio/VFX · What to learn (concepts)
+===========================================================================
+
+1. Delegates & Action callbacks (the teacher's whole point in 9.md)
+   - `Action` = a type for "a method with no parameters, void return". Passing `() => pool.Return(obj)`
+     means: "when the animation ends, run THIS code". The animator stays generic — it never references
+     ObjectPool or any game class. This is dependency inversion in miniature and exactly why the teacher
+     chose delegates over, say, an OnAnimationEnd that calls a hard-coded manager.
+
+2. Why SimpleSpriteAnimator instead of Animator/AnimatorController (§2.8 spirit)
+   - Unity's animation system is editor-heavy (controller assets, state machines). For "play N frames
+     once" a List<Sprite> + timer is smaller, code-driven, portable, and pool-friendly (ResetState()).
+
+3. Pooling effects: lifecycle with callbacks
+   - Get -> position -> play once -> callback returns it. The object never dies; the animator resets.
+     Leak check: after 100 explosions the pool queue size must be unchanged.
+
+4. AudioMixer snapshots & cross-fade (already in AudioController — understand, don't rebuild)
+   - Two music AudioSources + mixer snapshots (Music1FullVolume/Music2FullVolume/NoMusic) let one track
+     fade into another by switching snapshot weights. Tracks looked up BY NAME from MusicPlayList assets =
+     data-driven audio (§2.8 philosophy: config in assets).
+
+5. AudioSource.pitch for cheap SFX variation
+   - Pitch scaling (0.75–1.15) turns one laser clip into three weapon voices. Understand why pitch changes
+     perceived "weight" of a shot; it is free and needs no new assets.
+
+6. UI view architecture (UiView base, ShowUiView<T>/GetUiView<T>)
+   - Views are dumb presentation objects listed in UiViewsList inside the UI prefab loaded from Resources;
+     UIController instantiates + parents them to layer roots (§2.5: UI comes from a prefab, not the scene).
+   - Push-only updates (game -> controller -> HUD) vs polling: explain why polling would drag GetComponent
+     calls into Update loops (§2.6).
+
+7. Canvas layers & RectTransform children for lives
+   - Lives as pre-made children toggled by index (`i < amount`) avoids instantiating UI at runtime —
+     teacher's trick; simple, allocation-free, inspector-minimal (§2.8 justified: assigned once).

@@ -89,7 +89,7 @@ SpriteRenderer:
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
-  m_Size: {x: 2.52, y: 2.16}
+  m_Size: {x: 1.4, y: 1.2}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
@@ -125,7 +125,7 @@ BoxCollider2D:
   m_CallbackLayers:
     serializedVersion: 2
     m_Bits: 4294967295
-  m_IsTrigger: 0
+  m_IsTrigger: 1
   m_UsedByEffector: 0
   m_CompositeOperation: 0
   m_CompositeOrder: 0
@@ -139,7 +139,7 @@ BoxCollider2D:
     drawMode: 0
     adaptiveTiling: 0
   m_AutoTiling: 0
-  m_Size: {x: 2.52, y: 2.16}
+  m_Size: {x: 1.4, y: 1.2}
   m_EdgeRadius: 0
 --- !u!50 &549963089811625512
 Rigidbody2D:
@@ -177,10 +177,12 @@ MonoBehaviour:
   m_GameObject: {fileID: 8880836593133381193}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 5742d1ba382e1744b90aa8a19aa771d6, type: 3}
+  m_Script: {fileID: 11500000, guid: fa69fc58286b8bf438f44126038a32be, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::EnemyVulture
-  startHealth: 100
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyFalcon
+  startHealth: 60
+  scoreValue: 150
+  contactDamage: 1
   weapon: {fileID: 11400000, guid: b50516f61890ac64aa53df6fa9317905, type: 2}
-  fireInterval: 1
+  fireInterval: 1.4
   movementParameters: {fileID: 11400000, guid: 07d0fa3e2df74bb458fb33fc95dfaa57, type: 2}

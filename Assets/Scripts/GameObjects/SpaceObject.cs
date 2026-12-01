@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// Base class for every object in the game world (player, enemies, bullets,
@@ -7,8 +7,9 @@
 /// The base class owns only what is COMMON to all space objects:
 ///   1. The active/inactive game state (IsActive, Activate, Deactivate).
 ///   2. The despawn ritual (Deactivate + Destroy) — one place, no duplication.
-///   3. The collision plumbing: the Unity OnTriggerEnter2D adapter, the shared
-///      "both objects must be active" guard, and the virtual OnCollision hook
+///   3. The collision plumbing: the Unity OnTriggerEnter2D adapter + its physics-
+///      contact twin OnCollisionEnter2D, the shared "both objects must be active"
+///      guard, and the virtual OnCollision hook
 ///      where each subclass decides what a collision means FOR ITSELF.
 ///   4. The POOL lifecycle hooks: Init() + ResetObject() — called by
 ///      ObjectPool on Get/Return, so the pool never reaches into subclass state.
@@ -27,17 +28,21 @@ public abstract class SpaceObject : MonoBehaviour
 {
     /// <summary>
     /// Game state: is this object alive/participating? Read by the game,
-    /// changed only through Activate()/Deactivate(). NOT the same as
-    /// GameObject.activeSelf (an object may exist in the scene while inactive).
+    /// changed through Activate()/Deactivate() — and by pooled respawn paths
+    /// (protected setter keeps ownership inside SpaceObject subclasses).
+    /// NOT the same as GameObject.activeSelf (an object may exist in the scene
+    /// while inactive).
     /// </summary>
-    public bool IsActive { get; private set; } = true;
+    public bool IsActive { get; protected set; } = true;
 
     /// <summary>
     /// Is this object still ALIVE (not dead)? Distinct from IsActive:
     /// IsActive = "in play / allowed to react", IsAlive = "not dead".
     /// Set false by Die(); a pooled recycled object is inactive-but-alive.
+    /// Protected setter so respawn rituals (PlayerController.Rebirth) can
+    /// re-arm the state without reaching through public API.
     /// </summary>
-    public bool IsAlive { get; private set; } = true;
+    public bool IsAlive { get; protected set; } = true;
 
     /// <summary>
     /// Marks the object active. Called by spawners and by the object itself.
@@ -72,14 +77,22 @@ public abstract class SpaceObject : MonoBehaviour
 
     /// <summary>
     /// Pool "Get" hook: make this object ready-for-use and active again.
-    /// Default just flips the shared state; subclasses override to also re-arm
-    /// their OWN per-object state (reset elapsed, re-cache spawnOrigin, reset
-    /// Damage/HP, (re)start firing, reposition).
+    /// Default flips the shared state AND re-enables every SpriteRenderer in the
+    /// subtree: pooled instances can be returned while a visual coroutine left
+    /// a renderer switched off (the respawn blink), and "ready-for-use" means
+    /// visible again — one base rule covers ship, enemies, pickups and effects,
+    /// so no subclass has to remember it (§2.7 the pool lifecycle owns this).
     /// Called by ObjectPool.Get, never by game code directly.
     /// </summary>
     public virtual void Init()
     {
         IsActive = true;
+
+        SpriteRenderer[] renderers = GetComponentsInChildren<SpriteRenderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i] != null) renderers[i].enabled = true;
+        }
     }
 
     /// <summary>
@@ -118,10 +131,28 @@ public abstract class SpaceObject : MonoBehaviour
     /// Applies the shared guards — neither object reacts unless BOTH are active
     /// AND alive — then hands over to the virtual hook. One GetComponent per
     /// event, never per frame.
+    ///
+    /// OnTriggerEnter2D fires only while BOTH colliders are triggers; if one side
+    /// is solid (a non-trigger collider), Unity reports a physics contact instead
+    /// and this adapter would never run — so the same routing also covers
+    /// OnCollisionEnter2D. The hook itself stays trigger-agnostic (§2.7).
     /// </summary>
     private void OnTriggerEnter2D(Collider2D other)
     {
         SpaceObject otherObject = other.GetComponent<SpaceObject>();
+        if (otherObject == null) return;
+        if (!IsActive || !otherObject.IsActive) return;
+        if (!IsAlive || !otherObject.IsAlive) return; // dead objects don't collide
+
+        OnCollision(otherObject);
+    }
+
+    /// <summary>Physics-contact twin of the trigger adapter above: identical guards,
+    /// identical hand-over. A solid obstacle vs a trigger ship still reaches its
+    /// OnCollision hook either way.</summary>
+    private void OnCollisionEnter2D(Collision2D collision)
+    {
+        SpaceObject otherObject = collision.collider.GetComponent<SpaceObject>();
         if (otherObject == null) return;
         if (!IsActive || !otherObject.IsActive) return;
         if (!IsAlive || !otherObject.IsAlive) return; // dead objects don't collide
