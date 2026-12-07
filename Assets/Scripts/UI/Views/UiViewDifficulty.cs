@@ -15,9 +15,9 @@ using TMPro;
 public class UiViewDifficulty : UiView
 {
     [Header("Preset Buttons")]
-    public Button ButtonEasy;
-    public Button ButtonNormal;
-    public Button ButtonHard;
+    [SerializeField] private Button ButtonEasy;
+    [SerializeField] private Button ButtonNormal;
+    [SerializeField] private Button ButtonHard;
 
     [Header("Tuning Sliders")]
     [Tooltip("Spawn density: expected filled cells per row (1..8).")]
@@ -29,15 +29,15 @@ public class UiViewDifficulty : UiView
     [SerializeField] private TextMeshProUGUI presetLabel;
 
     [Header("Start")]
-    public Button ButtonStart;
+    [SerializeField] private Button ButtonStart;
 
     /// <summary>The settings this view is editing — handed to StartNewGame(settings).</summary>
     private WaveDifficultySettings settings = WaveDifficultySettings.CreateNormal();
 
     protected override void Awake()
     {
+        DefaultState = State.Hidden; // shown by ApplicationController after "New Game" — set BEFORE base.Awake()
         base.Awake();
-        DefaultState = State.Hidden; // shown by ApplicationController after "New Game"
 
         if (ButtonEasy != null) ButtonEasy.onClick.AddListener(() => ApplyPreset(WaveDifficultySettings.Preset.Easy));
         if (ButtonNormal != null) ButtonNormal.onClick.AddListener(() => ApplyPreset(WaveDifficultySettings.Preset.Normal));

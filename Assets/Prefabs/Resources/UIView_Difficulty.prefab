@@ -357,7 +357,6 @@ GameObject:
   - component: {fileID: 9030000000000000212}
   - component: {fileID: 9030000000000000312}
   - component: {fileID: 9030000000000000412}
-  - component: {fileID: 9030000000000000612}
   m_Layer: 5
   m_Name: ButtonEasy
   m_TagString: Untagged
@@ -467,19 +466,6 @@ MonoBehaviour:
   m_OnClick:
     m_PersistentCalls:
       m_Calls: []
---- !u!114 &9030000000000000612
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9030000000000000012}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: d8becc7e52b8a5243b5aa429e6acb2c5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::UiMainMenuButton
-  ButtonType: 1
 --- !u!1 &9030000000000000013
 GameObject:
   m_ObjectHideFlags: 0
@@ -944,7 +930,6 @@ GameObject:
   - component: {fileID: 9030000000000000222}
   - component: {fileID: 9030000000000000322}
   - component: {fileID: 9030000000000000422}
-  - component: {fileID: 9030000000000000622}
   m_Layer: 5
   m_Name: ButtonNormal
   m_TagString: Untagged
@@ -1054,19 +1039,6 @@ MonoBehaviour:
   m_OnClick:
     m_PersistentCalls:
       m_Calls: []
---- !u!114 &9030000000000000622
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9030000000000000022}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: d8becc7e52b8a5243b5aa429e6acb2c5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::UiMainMenuButton
-  ButtonType: 1
 --- !u!1 &9030000000000000023
 GameObject:
   m_ObjectHideFlags: 0
@@ -1216,7 +1188,6 @@ GameObject:
   - component: {fileID: 9030000000000000232}
   - component: {fileID: 9030000000000000332}
   - component: {fileID: 9030000000000000432}
-  - component: {fileID: 9030000000000000632}
   m_Layer: 5
   m_Name: ButtonHard
   m_TagString: Untagged
@@ -1326,19 +1297,6 @@ MonoBehaviour:
   m_OnClick:
     m_PersistentCalls:
       m_Calls: []
---- !u!114 &9030000000000000632
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9030000000000000032}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: d8becc7e52b8a5243b5aa429e6acb2c5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::UiMainMenuButton
-  ButtonType: 1
 --- !u!1 &9030000000000000033
 GameObject:
   m_ObjectHideFlags: 0

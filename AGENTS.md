@@ -148,7 +148,7 @@ NOT put input-handling logic into other classes (e.g. keep it out of
 | Core | `Assets/Scripts/ApplicationController.cs`, `PlayerController.cs`, `InputController.cs`, `UIController.cs` |
 | Game objects | `GameObjects/SpaceObject.cs` (+`IDamageable.cs`, `PoolEntry.cs`), `Enemy.cs`, `EnemyVulture.cs`, `EnemyFalcon.cs`, `EnemyZigzag.cs`, `EnemyDropper.cs`, `EnemyTank.cs`, `BossEnemy.cs`, `Obstacle.cs`, `Bullet.cs`, `Collectable.cs`, `WeaponPickup.cs`, `ExtraLife.cs`, `BombPickup.cs`, `Effect.cs` |
 | Logic (plain C#, §2.4) | `Logic/ObjectPool.cs`, `Weapon.cs`, `MovementPatterns.cs`, `EnemyWave.cs`, `WaveSpawnType.cs`, `WaveDifficultySettings.cs`, `WaveGenerator.cs`, `EnemyWavePlayer.cs`, `WaveManager.cs` |
-| UI system | `UI/UiElement.cs`, `UiView.cs`, `UiViewsList.cs`, `UiViewsListItem.cs`, `UiMainMenuButton.cs`, `Views/UiViewMainMenu.cs`, `UiViewHud.cs`, `UiViewPauseMenu.cs`, `UiViewGameOver.cs`, `UiViewDifficulty.cs` |
+| UI system | `UI/UiElement.cs`, `UiView.cs`, `UiViewsList.cs`, `UiViewsListItem.cs`, `Views/UiViewMainMenu.cs`, `UiViewHud.cs`, `UiViewPauseMenu.cs`, `UiViewGameOver.cs`, `UiViewDifficulty.cs` |
 | Audio | `AudioScripts/AudioController.cs`, `MusicPlayList.cs` |
 | Helpers | `Helper/SingletonMono.cs`, `EassingFunctions.cs`, `CameraHelper.cs`, `SimpleSpriteAnimator.cs`, `ScrollingBackground.cs` (decorative §2.5) |
 | ScriptableObjects | `ScriptableObjects/SOPoolSpaceObjects.cs`, `SOWeaponSpecs.cs`, `SOMovementParameters.cs`, `SOWaveSequence.cs` |
@@ -182,7 +182,8 @@ Architecture decisions that landed (all additions above are complete):
   for the HUD boss bar (C# forbids invoking another type's event).
 - Deleted cleanup items: `TestDummy.cs`, malformed `Enemies/GameObject.prefab`, test-spawn
   block in `ApplicationController`, duplicate `Resources\Weapons` + `Resources\Movement`
-  asset copies, leftover `<Keyboard>/e` WeaponSelect binding (§2.7/§2.8).
+  asset copies, leftover `<Keyboard>/e` WeaponSelect binding (§2.7/§2.8), and
+  `UiMainMenuButton.cs` — a dead label component that sat on all 10 menu buttons (§2.1/§2.3).
 
 ### Task Progress Log
 | Task | Status | Docs |
@@ -255,3 +256,26 @@ Rules:
   instead so each line stays short.
 - Docs are **plain text (`.txt`)**, NOT Markdown: VS 2022 in Unity mode handles
   `.txt` natively but not `.md`. Unity ignores them, so they never affect the build.
+
+---
+
+## 6. Presentation & Study Material (where to find it)
+
+For the code review (Mon 8 Dec 2026) and the source zip (opens Tue 8 Dec 08:00, closes Sun 13 Dec 00:00),
+all prep material lives in the repo so any later assistant can continue where this left off:
+
+- `Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/START-HERE.txt` — index, read first.
+- `.../CODE-REVIEW-2026-12-08/PRESENTATION-SCRIPT.txt` — timed 5-minute script + exact file/tab order.
+- `.../CODE-REVIEW-2026-12-08/REVIEW-Q_AND_A.txt` — 24 likely questions, each with a file:line to point at.
+- `.../CODE-REVIEW-2026-12-08/REMAINING-WORK.txt` — punch-list: Phase A before the talk / B fixes applied / C after.
+- `.../CODE-REVIEW-2026-12-08/AUDIT-FINDINGS.txt` — full audit F1–F33 with file:line evidence.
+- `.../CODE-REVIEW-2026-12-08/teach/` — HTML lessons (open in a browser), architecture cheat sheet, glossary,
+  MISSION.md, NOTES.md, RESOURCES.md, learning-records/.
+
+Notes for a continuing assistant:
+- Read `.../CODE-REVIEW-2026-12-08/teach/NOTES.md` before changing code again: it records verified facts
+  (including how to compile-check the scripts without opening Unity) and which fixes were applied but not yet imported.
+- An identical copy of `teach/` exists OUTSIDE the repo at `D:\git\unity\shoot em up\teach\` (the teaching workspace).
+  The repo copy is the pushed one — edit the repo copy, or mirror outward.
+- HTML/CSS/JS under `teach/` are study material only: Unity ignores them and they are not part of the graded game.
+  §5's `.txt` + 158-char rule applies to task documentation, not to those files.

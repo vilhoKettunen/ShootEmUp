@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 1 — Your wave system, Awaitable and CancellationToken</title>
+<link rel="stylesheet" href="../assets/course.css">
+<script src="../assets/quiz.js"></script>
+</head>
+<body>
+<main>
+
+<p class="kicker">Lesson 0001 · Soveltava ohjelmointi · Code Review 2026-12-08</p>
+<h1>Your wave system, in one sitting</h1>
+<p class="lede">The centerpiece of your 5-minute talk, and the area you named as weakest. Goal: after this lesson you can
+explain <em>what / how / why</em> for every line in WaveGenerator, EnemyWavePlayer, WaveManager and AsyncRunner.</p>
+
+<div class="note"><strong>Why this lesson first.</strong> The exam rubric gives 20&nbsp;% to
+<em>Soveltava ohjelmointi</em> (independently implemented features) and 20&nbsp;% to <em>Koodin ymmärtäminen</em>.
+Your procedural wave generator is your clearest independent solution — and it is a deliberate deviation from the
+teacher's authored-texture approach, so it <strong>will</strong> be questioned.</p></div>
+
+<h2>1. The contract you inherited</h2>
+<p>The teacher's task-8 pipeline reads a <strong>texture as a grid of spawn instructions</strong>:</p>
+<ul>
+  <li>Each pixel's <code>Color32</code> is a <strong>pool ColorID</strong> — it names which prefab to spawn.</li>
+  <li><strong>Black = empty cell</strong>, never a spawn.</li>
+  <li><code>GetPixels32()</code> returns row-major starting at the <strong>bottom-left</strong>, so row 0 spawns first — waves fly downward.</li>
+</ul>
+<pre><code>// EnemyWavePlayer.cs:246-301 — reading the grid
+Color32[] pixels = wave.WaveTexture.GetPixels32();   // row-major from BOTTOM-left
+for (int y = 0; y &lt; height; y++) {
+    SpawnRow(pixels, y, width, height);
+    await Awaitable.WaitForSecondsAsync(wave.RowInterval * IntervalScale, token);
+}
+
+// inside SpawnRow:
+Color32 colorID = pixels[row * width + x];
+if (colorID.r == 0 &amp;&amp; colorID.g == 0 &amp;&amp; colorID.b == 0) continue;   // black = empty
+GameObject prefab = FindPrefabByColor(colorID);
+SpaceObject obj = pool.Get&lt;SpaceObject&gt;(prefab);</code></pre>
+<p class="file">Assets/Scripts/Logic/EnemyWavePlayer.cs:246–301</p>
+
+<h3>The one thing you kept, and the one thing you changed</h3>
+<table>
+<tr><th>Kept verbatim</th><th>Your change</th></tr>
+<tr><td>The pixel contract: RGB = ColorID, black = empty, bottom-to-top rows, one row per <code>RowInterval</code>.</td>
+<td>The texture is <strong>generated in code</strong> instead of painted by hand in an image editor.</td></tr>
+</table>
+<p>Say this out loud: <em>"I kept his pixel pipeline exactly — black empty, rows bottom-to-top, colorID resolved through the pool.
+The difference is that my texture is generated, not authored."</em></p>
+
+<h2>2. The generator is arithmetic, nothing else</h2>
+<pre><code>// WaveGenerator.cs:43-67 — write a 12 x rows grid
+Texture2D texture = new Texture2D(Width, rows, TextureFormat.RGBA32, false);
+Color32[] pixels = new Color32[Width * rows];
+
+float totalWeight = 0f;
+foreach (WaveSpawnType t in types) totalWeight += Mathf.Max(0f, t.Weight);
+int cellsPerRow = Mathf.Clamp(Mathf.RoundToInt(density), 0, Width);
+
+for (int y = 0; y &lt; rows; y++) {
+    for (int c = 0; c &lt; cellsPerRow; c++) {
+        int x = random.Next(Width);           // pick a column
+        ...                                   // probe forward until the cell is empty
+        pixels[y * Width + x] = PickWeighted(types, totalWeight, random);
+    }
+}</code></pre>
+<p class="file">Assets/Scripts/Logic/WaveGenerator.cs:36–73</p>
+
+<p>Two ideas to name:</p>
+<ul>
+  <li><strong>Density</strong> = how many cells of each row are filled. Easy fills fewer, Hard fills more.</li>
+  <li><strong>Cumulative-sum weighted pick</strong> (<code>PickWeighted</code> :91) — the classic loot-table technique: roll a number in
+    <code>[0, totalWeight)</code>, add weights until you pass the roll. Vulture weight 1.0 vs Obstacle 0.3 means obstacles are rarer.</li>
+</ul>
+
+<blockquote>The file's first line is your best evidence for rule §2.4:
+<code>// PURE C#: no MonoBehaviour, no scene references, no Time, no Find*. Texture2D + Color32 only.</code></blockquote>
+
+<h3>Why a texture at all? (the question you will be asked)</h3>
+<p>Three reasons, in this order:</p>
+<ol>
+  <li><strong>Contract compatibility.</strong> The pipeline already reads grids, so generator and player agree without new plumbing.</li>
+  <li><strong>Engine independence.</strong> Generating needs only <code>Color32</code> and <code>System.Random</code> — no GameObjects, no scene, no <code>Time</code>. That is rule §2.4: plain logic stays testable and portable.</li>
+  <li><strong>The difficulty menu becomes real.</strong> Easy / Normal / Hard are just density and waves-per-lap numbers (<code>WaveDifficultySettings</code>), plus a pacing multiplier.</li>
+</ol>
+<p>Rejected alternative: a <code>List&lt;SpawnRequest&gt;</code> or an authored ScriptableObject per wave. It would work, but it re-invents
+the teacher's format and is less inspectable — you cannot <em>look</em> at a list the way you can look at an image.</p>
+
+<h2>3. "Random" but still <em>scripted</em>: the seed</h2>
+<pre><code>// WaveManager.cs:45-50
+public WaveManager(EnemyWavePlayer player, SOWaveSequence sequenceAsset, int seed)
+{
+    random = new System.Random(seed);   // seeded → reproducible "scripted" waves
+}</code></pre>
+<p class="file">Assets/Scripts/Logic/WaveManager.cs:45–50</p>
+<p>A seeded <code>System.Random</code> produces the same number sequence every run. Same settings + same seed ⇒
+<strong>byte-identical texture</strong>. That is what makes a generated wave "scripted" rather than improvised: it is reproducible,
+like an authored level.</p>
+<p>The boss is not random at all — <code>GenerateBossWave</code> (:79) writes one fixed gold pixel in the middle column of a 12×1 grid.
+The spec demands exactly one boss after 5–10 waves, so its placement is deterministic by design.</p>
+
+<h2>4. Awaitable vs coroutine — the core of your async story</h2>
+<table>
+<tr><th></th><th>Coroutine</th><th>Awaitable (Unity 6 async)</th></tr>
+<tr><td>Needs</td><td>a <code>MonoBehaviour</code> host</td><td>none — plain C# method returning <code>Awaitable</code></td></tr>
+<tr><td>Cancellation</td><td>stop the runner; a suspended coroutine on a deactivated object is messy</td><td><code>CancellationToken</code> flows through every <code>await</code></td></tr>
+<tr><td>Who can own it</td><td>only engine components</td><td>any class, so logic stays plain C# (§2.4)</td></tr>
+</table>
+
+<div class="warn"><strong>The Unity-version gotcha you must be able to state.</strong>
+Unity 6000.5 exposes <code>Awaitable</code> but <em>not</em> the <code>.Coroutine()</code> launcher extension — that lives in a separate
+assembly this project does not reference. So a plain-C# class cannot start its own async loop.</div>
+
+<pre><code>// AsyncRunner.cs:16-25 — the single seam between plain C# and Unity's frame loop
+public class AsyncRunner : SingletonMono&lt;AsyncRunner&gt;
+{
+    public Coroutine Run(Awaitable task, System.Threading.CancellationToken token)
+    {
+        return StartCoroutine(RunTaskAsync(task, token));
+    }
+}</code></pre>
+<p class="file">Assets/Scripts/Helper/AsyncRunner.cs:16–25</p>
+
+<p><strong>The sentence to memorize:</strong> <em>"Plain classes return Awaitables; one MonoBehaviour — AsyncRunner — launches them.
+That single seam is how I keep the logic layer out of MonoBehaviour inheritance while still getting frame-aligned waits."</em></p>
+
+<h3>Why a CancellationToken, precisely</h3>
+<p><code>Cancel()</code> on its own cannot stop an <code>await</code> that is already suspended. The token has to be passed
+<em>into every await</em>, so the whole nested chain observes the cancellation and throws <code>OperationCanceledException</code>:</p>
+<pre><code>// EnemyWavePlayer.cs:244, :256 — token on every await
+await Awaitable.WaitForSecondsAsync(wave.DelayBeforeWave, token);
+await Awaitable.WaitForSecondsAsync(wave.RowInterval * IntervalScale, token);
+
+// WaveManager.cs:74-83 — abort everything from one call
+public void StopWaves() {
+    if (cts != null) { cts.Cancel(); cts.Dispose(); cts = null; }
+    CurrentLap = 0;
+}
+
+// WaveManager.cs:136-139 — cancellation is the EXPECTED way this loop ends
+catch (OperationCanceledException) { /* session ended, nothing to report */ }</code></pre>
+<p class="file">WaveManager.cs:74–83 and :136; AsyncRunner.cs:72 catches it as a normal exit</p>
+
+<p>If you forget the token when returning to the menu, the old lap chain keeps running behind the menu: waves spawn with no
+player, and the old chain fights the new session's chain.</p>
+
+<h2>5. Lap loop and the difficulty ramp</h2>
+<pre><code>// WaveManager.cs:89-134 — the endless structure
+while (!token.IsCancellationRequested) {
+    for (int i = 0; i &lt; WavesPerLap; i++) {                 // 5-10 normal waves
+        EnemyWave wave = GenerateLapWave(lap, i);
+        OnWaveStarted?.Invoke(lap, i + 1);                   // hub updates HUD/music (§2.7)
+        await player.PlayWave(wave, token);
+        await player.WaitForWaveClearAsync(token);           // next wave only after this one clears
+    }
+    OnBossWaveStarted?.Invoke(lap);
+    await player.PlayWave(BossWave(), token);                // the boss: fixed grid
+    await player.WaitForBossFightClearAsync(token);          // effectively "wait for the kill"
+    OnLapFinished?.Invoke(lap);
+    RampDifficulty();                                        // rows x0.8 (floor .25s), speed x1.15 (cap 2x)
+    CurrentLap++;
+}</code></pre>
+<p class="file">WaveManager.cs:89–134, ramp at :184–190</p>
+<p>This satisfies the spec's <em>"jatkuu vaikeampana"</em> — continues harder after the boss — without new content: pacing and speed scale,
+and <code>ShiftWeightsTowardTough</code> (:196) tilts spawn weights toward the tougher types each lap.</p>
+
+<h2>6. How a wave is known to be finished</h2>
+<ul>
+  <li><strong>Normal wave</strong>: wait until nothing gameplay-active remains, OR everything has left the screen
+    (<code>WaitForWaveClearAsync</code> :116). Capped at 45&nbsp;s (<code>MaxClearWaitSeconds</code> :64) so one stuck object cannot freeze the endless loop.</li>
+  <li><strong>Boss wave</strong>: wait for zero active gameplay objects — the boss hovers in its band and never self-recycles, so it leaves play only by dying
+    (<code>WaitForBossFightClearAsync</code> :180). A 30&nbsp;s watchdog logs the culprits and continues (:55, :207).</li>
+  <li><strong>What wakes the wait</strong>: <code>OnActiveObjectLeft</code>, raised from the pool's single <code>Return</code> choke point
+    (<code>ObjectPool.cs:154</code>), plus a 0.25&nbsp;s poll fallback — never per frame (§2.6).</li>
+</ul>
+<p>The design principle to name: <em>"The pool reports one fact — an object left play. The wave layer decides what that means for pacing."</em>
+That is rule §2.7, and it is why bullets are excluded (they stream constantly and are not wave content).</p>
+
+<h2>7. Recall practice — answer from memory, not by scrolling up</h2>
+<p>Cover the section above with your hand. These are phrased like the teacher's questions.</p>
+
+<div class="quiz">
+
+<div class="q" data-answer="b">
+<p class="prompt">1. Your waves are randomly generated — how are they still "scripted" as the assignment requires?</p>
+<div class="opts">
+<button class="opt" data-id="a">Because authored assets override the random grid always</button>
+<button class="opt" data-id="b">Because a seeded Random gives identical textures</button>
+<button class="opt" data-id="c">Because physics ordering fixes every spawn position</button>
+<button class="opt" data-id="d">Because the boss wave is fixed and deterministic</button>
+</div>
+<p class="why">The seed. <code>new System.Random(seed)</code> (WaveManager.cs:49) replays the same number sequence, so settings + seed ⇒ byte-identical texture. The fixed boss grid is a separate point, not the reason normal waves count as scripted.</p>
+</div>
+
+<div class="q" data-answer="d">
+<p class="prompt">2. Why do you use Awaitable instead of coroutines for the wave and firing loops?</p>
+<div class="opts">
+<button class="opt" data-id="a">Because Awaitable is faster than a coroutine</button>
+<button class="opt" data-id="b">Because coroutines cannot wait on frames</button>
+<button class="opt" data-id="c">Because tokens are impossible in coroutines</button>
+<button class="opt" data-id="d">Because coroutines demand a MonoBehaviour host</button>
+</div>
+<p class="why">Rule §2.4 says inherit MonoBehaviour only when necessary. A coroutine forces every enemy to be one just to fire, so the loop is a plain-C# <code>Awaitable</code> and AsyncRunner hosts it.</p>
+</div>
+
+<div class="q" data-answer="c">
+<p class="prompt">3. What specifically breaks if you call Cancel() but never pass the token into your awaits?</p>
+<div class="opts">
+<button class="opt" data-id="a">Nothing — Cancel always stops every loop</button>
+<button class="opt" data-id="b">The pool leaks its queued instances</button>
+<button class="opt" data-id="c">Suspended awaits keep running behind the menu</button>
+<button class="opt" data-id="d">Unity throws at compile time on the await</button>
+</div>
+<p class="why">Cancellation is only observed where the token is passed. A suspended <code>WaitForSecondsAsync</code> without a token resumes normally, so the old chain keeps spawning waves.</p>
+</div>
+
+<div class="q" data-answer="a">
+<p class="prompt">4. Why encode a wave as a Texture2D rather than a list of spawn requests?</p>
+<div class="opts">
+<button class="opt" data-id="a">Because the course pipeline already reads grids</button>
+<button class="opt" data-id="b">Because textures load faster than scriptable objects</button>
+<button class="opt" data-id="c">Because a grid needs no color at all ever</button>
+<button class="opt" data-id="d">Because lists cannot hold prefab references</button>
+</div>
+<p class="why">Contract compatibility with the teacher's pixel pipeline first; then engine independence (only <code>Color32</code>) and inspectability.</p>
+</div>
+
+<div class="q" data-answer="b">
+<p class="prompt">5. How does the game know a wave has finished?</p>
+<div class="opts">
+<button class="opt" data-id="a">When the texture's last row has spawned out</button>
+<button class="opt" data-id="b">When pool returns report objects leaving play</button>
+<button class="opt" data-id="c">When a timer counts down its fixed length</button>
+<button class="opt" data-id="d">When the boss raises its own death event</button>
+</div>
+<p class="why"><code>OnActiveObjectLeft</code> is raised from <code>ObjectPool.Return</code> — the single choke point every exit path passes through — plus an off-screen check and a bounded cap.</p>
+</div>
+
+<div class="q" data-answer="d">
+<p class="prompt">6. What is AsyncRunner's role in the architecture?</p>
+<div class="opts">
+<button class="opt" data-id="a">A pool of reusable coroutine objects</button>
+<button class="opt" data-id="b">A scheduler that orders enemy spawn times</button>
+<button class="opt" data-id="c">A pause manager for the whole game loop</button>
+<button class="opt" data-id="d">The single MonoBehaviour hosting plain-C# loops</button>
+</div>
+<p class="why">One host, one seam. It converts an <code>Awaitable</code> into a coroutine because Unity 6000.5 lacks the <code>.Coroutine()</code> launcher. Note it deliberately never touches <code>Time.timeScale</code> — pause belongs to ApplicationController (§2.7).</p>
+</div>
+
+<p class="score">Recall score: 0 / 0</p>
+</div>
+
+<h2>8. Two weaknesses in this very system (say them before someone else does)</h2>
+<ul>
+  <li><strong>Generated textures are never destroyed.</strong> <code>new Texture2D</code> is a native object — the garbage collector does not release it, <code>Object.Destroy</code> does. In an endless game that grows memory every wave. Lesson: a plain-C# class that touches <code>UnityEngine.Object</code> types still owns that lifetime.</li>
+  <li><strong>The clamp is defensive, not the spec's promise.</strong> <code>Mathf.Clamp(settings.WavesPerLap, 1, 10)</code> (:43) allows fewer than 5; the spec says boss after 5–10 waves. Make the clamp state the spec.</li>
+</ul>
+
+<h2>Primary source to read if you have 10 spare minutes</h2>
+<p><a href="https://docs.unity3d.com/6000.5/Documentation/Manual/Awaitable.html">Unity 6 · Awaitable and async game code</a> — confirms
+the frame-aligned semantics of <code>WaitForSecondsAsync</code>/<code>NextFrameAsync</code> and where the coroutine launcher extension lives.</p>
+
+<nav class="links">
+<strong>Related:</strong>
+<a href="./0002-pool-and-spaceobject.html">Lesson 2 — Object pool &amp; the SpaceObject spine</a> ·
+<a href="./0003-events-and-state.html">Lesson 3 — Events, game state, input</a> ·
+<a href="../reference/architecture-cheat-sheet.html">Architecture cheat sheet (print this)</a> ·
+<a href="../reference/glossary.html">Glossary</a><br>
+<strong>In your repo:</strong> <code>Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/PRESENTATION-SCRIPT.txt</code>,
+<code>REVIEW-Q_AND_A.txt</code><br>
+Ask your agent teacher anything that is unclear — it has the full audit of this project.
+</nav>
+
+</main>
+</body>
+</html>

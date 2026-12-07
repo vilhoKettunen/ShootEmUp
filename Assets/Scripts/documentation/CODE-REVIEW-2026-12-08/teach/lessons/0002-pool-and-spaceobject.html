@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 2 — Object pool and the SpaceObject spine</title>
+<link rel="stylesheet" href="../assets/course.css">
+<script src="../assets/quiz.js"></script>
+</head>
+<body>
+<main>
+
+<p class="kicker">Lesson 0002 · Patterns: Object Pool, Template Method, capability interfaces</p>
+<h1>The pool and the collision spine</h1>
+<p class="lede">Two examples that carry the OOP criterion (20&nbsp;%): a generic reusable pool, and an inheritance chain where the base
+class owns the skeleton. Both are easy to defend if you can name <em>why</em>, hard if you can only name <em>what</em>.</p>
+
+<h2>1. The pool: two dictionaries, one queue each</h2>
+<pre><code>// ObjectPool.cs:31-39 — plain C#, no MonoBehaviour (§2.4)
+private readonly Dictionary&lt;GameObject, Queue&lt;SpaceObject&gt;&gt; pools;        // prefab -&gt; its queue
+private readonly Dictionary&lt;SpaceObject, GameObject&gt; objectPrefabs;       // instance -&gt; prefab
+private readonly Dictionary&lt;Color32, SpaceObject&gt; colorPrefabs;           // color  -&gt; prefab</code></pre>
+<p class="file">Assets/Scripts/Logic/ObjectPool.cs:31–39</p>
+
+<table>
+<tr><th>Map</th><th>Why it exists</th></tr>
+<tr><td><code>pools</code>: prefab → Queue</td><td>One FIFO per prefab. Queue gives O(1) dequeue from the front and enqueue at the back, which spreads reuse across instances instead of hammering one.</td></tr>
+<tr><td><code>objectPrefabs</code>: instance → prefab</td><td>The reverse map. When any object calls <code>Return()</code>, we must find its queue — with no tag (§2.3), no name lookup, no <code>GetComponent</code> (§2.6).</td></tr>
+<tr><td><code>colorPrefabs</code>: Color32 → prefab</td><td>The wave pipeline arrives with a <em>color</em>, not a reference. Also lets effects be requested by tint color.</td></tr>
+</table>
+
+<div class="note"><strong>The question you will get:</strong> "Why do you need the second dictionary?"<br>
+Answer: because recycling is initiated by the <em>object</em>, and the object does not know which pool it came from. The reverse map turns
+"this instance went out of play" into "here is its queue", in O(1), with zero engine lookups.</div>
+
+<h2>2. Get / Return, and the hooks that make it extensible</h2>
+<pre><code>// Get&lt;T&gt;: dequeue if available, otherwise grow the pool — never Instantiate-and-Destroy
+if (queue.Count &gt; 0) { so = queue.Dequeue(); queued.Remove(so); }
+else                 { GameObject go = Instantiate(prefab); so = go.GetComponent&lt;SpaceObject&gt;(); }
+
+so.gameObject.SetActive(true);
+so.Init();                     // the object re-arms itself
+T typed = so as T;             // generic gives the caller a static type</code></pre>
+<p class="file">ObjectPool.cs:227–289</p>
+<pre><code>// Return&lt;T&gt;: reset, deactivate, enqueue — behind a double-enqueue guard
+if (queued.Contains(obj)) { Debug.LogWarning("...already queued — not enqueued a second time"); return false; }
+obj.ResetObject();
+obj.gameObject.SetActive(false);
+pools[prefab].Enqueue(obj);
+OnObjectReturned?.Invoke(obj);   // wave pacing rides on this single choke point</code></pre>
+<p class="file">ObjectPool.cs:123–156</p>
+
+<h3>The hooks are the design decision</h3>
+<pre><code>// SpaceObject.cs:91 and :108 — virtual, called by the pool, never by game code
+public virtual void Init()        { IsActive = true; IsAlive = true; /* re-enable renderers */ }
+public virtual void ResetObject() { /* default: nothing */ }</code></pre>
+<p><strong>Say this:</strong> <em>"The pool calls a base-contract hook and the object resets itself. Adding a new pooled type needs zero changes in
+ObjectPool — that is the open/closed principle."</em></p>
+
+<p>The concrete bug that proves why the hook matters: if <code>Init()</code> did not re-arm <code>IsAlive</code>, a recycled instance would come back
+permanently dead-flagged — immune to damage, its movement gates frozen. One rule in the base covers ship, enemies, pickups and effects, so no subclass has to remember it.</p>
+
+<h3>Why <code>where T : SpaceObject</code></h3>
+<ul>
+  <li>Guarantees the argument is poolable, so <code>Get</code> can call <code>Init()</code> on the base contract.</li>
+  <li>Returns a statically typed reference — the caller gets a <code>Bullet</code>, not a <code>GameObject</code> to cast.</li>
+  <li>Without it: casts everywhere, and anything could be handed to the pool. Compile-time safety gone.</li>
+</ul>
+
+<h2>3. The collision spine: template method in SpaceObject</h2>
+<pre><code>// SpaceObject.cs:145-166 — two Unity adapters, one guard set, one hook
+private void OnTriggerEnter2D(Collider2D other)
+{
+    SpaceObject otherObject = other.GetComponent&lt;SpaceObject&gt;();
+    if (otherObject == null) return;
+    if (!IsActive || !otherObject.IsActive) return;
+    if (!IsAlive  || !otherObject.IsAlive)  return;   // dead objects don't collide
+    OnCollision(otherObject);
+}
+
+private void OnCollisionEnter2D(Collision2D collision)   // identical guards, identical hand-over
+{ ... OnCollision(otherObject); }
+
+protected virtual void OnCollision(SpaceObject other) { }   // subclasses decide the meaning</code></pre>
+<p class="file">Assets/Scripts/GameObjects/SpaceObject.cs:130–166</p>
+
+<div class="note"><strong>Why two adapters is not duplication.</strong> <code>OnTriggerEnter2D</code> fires only when <em>both</em> colliders are triggers.
+If one side is solid, Unity reports a physics contact instead — so without the twin adapter, a solid obstacle would never reach the ship's collision logic.
+The shared part (guards + hand-over) exists once; only the Unity message differs.</div>
+
+<h3>The principle every collision handler follows</h3>
+<p><em>"React to the other, act on yourself."</em> A handler inspects the <strong>other</strong> object's type, then applies the effect to itself or through its own public API.
+Nobody reaches into somebody else's internals.</p>
+
+<h2>4. No tags: types and capabilities</h2>
+<pre><code>// Bullet.cs:148 — who can be damaged, and who must not be hit by its own kind
+if (other is IDamageable d &amp;&amp; !(other is PlayerController)) { d.TakeDamage(Damage); }</code></pre>
+<p>Facts to state: <code>ProjectSettings/TagManager.asset</code> has an <strong>empty tag list</strong>, and no script calls <code>CompareTag</code>. Rule §2.3 satisfied.</p>
+<ul>
+  <li><strong>A class expresses identity</strong> (<code>is Enemy</code>, <code>is PlayerController</code>).</li>
+  <li><strong>An interface expresses capability</strong> (<code>is IDamageable</code>).</li>
+  <li><code>Obstacle.cs:6</code> deliberately does <em>not</em> implement <code>IDamageable</code>: it can be cleared by the bomb rule but cannot be shot. A shared base class would have forced it to carry health it never uses.</li>
+</ul>
+<p><strong>Why a type beats a tag:</strong> checked at compile time, refactored safely by the IDE, and portable — a tag string is invisible to the compiler and breaks silently on a typo.</p>
+
+<h2>5. The inheritance chain you will be asked to draw</h2>
+<pre><code>SpaceObject (abstract, MonoBehaviour)
+├── PlayerController      pooled ship; events out, never reads input devices
+├── Bullet                one class serves BOTH sides; owner decides targets
+├── Collectable ── WeaponPickup / ExtraLife / BombPickup   (payload + self-recycle)
+├── Obstacle              not IDamageable on purpose
+├── Effect                explosion / pickup spark, recycled by the pool
+└── Enemy  (health, firing loop, Move, GetAimDirection, Shoot, OnEnemyDied)
+    ├── EnemyVulture   30 HP · 100 pts
+    ├── EnemyFalcon    60 HP · 150 pts · overrides GetAimDirection
+    ├── EnemyZigzag    25 HP · 200 pts · overrides Move + GetAimDirection
+    ├── EnemyDropper   40 HP · 250 pts · GuaranteesDrop = true
+    ├── EnemyTank     120 HP · 300 pts
+    └── BossEnemy     800 HP · 2000 pts · phases, three weapons, patrol band</code></pre>
+<p>Enemy declares the skeleton virtual — <code>Move</code> (:361), <code>GetAimDirection</code> (:369), <code>Shoot</code> (:340), <code>TakeDamage</code> (:184),
+<code>Die</code> (:208), <code>Init</code> (:220), <code>ResetObject</code> (:273) — and each concrete enemy overrides only what differs.
+That is polymorphism in action: the wave player spawns a <code>SpaceObject</code> and never knows which enemy it got.</p>
+
+<h3>The event quirk worth showing (it impresses reviewers)</h3>
+<pre><code>// Enemy.cs:165-171 — C# forbids invoking an event declared by another type
+protected void NotifyHealthChanged()
+{
+    OnHealthChanged?.Invoke(Health, startHealth);
+}</code></pre>
+<p><strong>Say:</strong> <em>"Only the declaring class can raise its own event, so the base exposes a protected raise hook. BossEnemy calls it to drive the HUD boss bar when HP changes or it switches phase. That is the template-method way: the base owns the event, subclasses decide when it fires."</em></p>
+
+<h2>6. Recall practice</h2>
+<div class="quiz">
+
+<div class="q" data-answer="c">
+<p class="prompt">1. Why does the pool keep an instance→prefab dictionary as well as prefab→queue?</p>
+<div class="opts">
+<button class="opt" data-id="a">To instantiate clones faster during heavy waves</button>
+<button class="opt" data-id="b">To let effects be looked up by their color</button>
+<button class="opt" data-id="c">So Return finds an object's queue without lookups</button>
+<button class="opt" data-id="d">To prevent the same prefab being registered twice</button>
+</div>
+<p class="why">Recycling is initiated by the object, which does not know its pool. The reverse map resolves it in O(1) with no tag, name or component lookup.</p>
+</div>
+
+<div class="q" data-answer="a">
+<p class="prompt">2. Why are <code>Init()</code> and <code>ResetObject()</code> virtual hooks rather than the pool knowing each object's fields?</p>
+<div class="opts">
+<button class="opt" data-id="a">So new pooled types need no pool changes</button>
+<button class="opt" data-id="b">So the pool can reset state faster than objects</button>
+<button class="opt" data-id="c">Because subclasses cannot hold their own fields</button>
+<button class="opt" data-id="d">Because Unity requires hooks on pooled prefabs</button>
+</div>
+<p class="why">Inversion of knowledge — open/closed principle. The pool calls a base contract; the object owns its own state.</p>
+</div>
+
+<div class="q" data-answer="d">
+<p class="prompt">3. Why does SpaceObject implement both OnTriggerEnter2D and OnCollisionEnter2D?</p>
+<div class="opts">
+<button class="opt" data-id="a">So two objects each react twice per overlap</button>
+<button class="opt" data-id="b">Because triggers never fire on pooled prefabs</button>
+<button class="opt" data-id="c">To cache the other object's reference once</button>
+<button class="opt" data-id="d">Because solid contacts arrive as the other message</button>
+</div>
+<p class="why">Trigger events need both colliders to be triggers. A solid-vs-solid contact is reported differently, so a solid obstacle would otherwise never reach the ship's hook.</p>
+</div>
+
+<div class="q" data-answer="b">
+<p class="prompt">4. What does <code>is IDamageable</code> give you that a tag never could?</p>
+<div class="opts">
+<button class="opt" data-id="a">Faster runtime dispatch on hot collision paths</button>
+<button class="opt" data-id="b">Compile-time checking plus typed access to it</button>
+<button class="opt" data-id="c">A way to group objects without writing classes</button>
+<button class="opt" data-id="d">Automatic serialization of damage values in scenes</button>
+</div>
+<p class="why">The type check is verified by the compiler and hands you the interface, so <code>d.TakeDamage()</code> is typed. A tag is a runtime string with no type behind it.</p>
+</div>
+
+<div class="q" data-answer="a">
+<p class="prompt">5. Why does Obstacle deliberately not implement IDamageable?</p>
+<div class="opts">
+<button class="opt" data-id="a">It can be cleared but has no health to shoot</button>
+<button class="opt" data-id="b">Because interfaces cannot be used on prefabs</button>
+<button class="opt" data-id="c">To keep its collider solid for the player</button>
+<button class="opt" data-id="d">Because bullets never collide with obstacles</button>
+</div>
+<p class="why">Capability modeling: forcing a shared base class would give obstacles health fields they never use. The bomb rule clears them; shooting does not.</p>
+</div>
+
+<div class="q" data-answer="c">
+<p class="prompt">6. Why can BossEnemy not raise Enemy's <code>OnHealthChanged</code> itself?</p>
+<div class="opts">
+<button class="opt" data-id="a">Events are private to the declaring assembly</button>
+<button class="opt" data-id="b">Because boss HP lives in a separate asset field</button>
+<button class="opt" data-id="c">Only the declaring class may invoke its event</button>
+<button class="opt" data-id="d">Because overridden events shadow base handlers</button>
+</div>
+<p class="why">C# restricts invocation of an event to its declaring class, so the base exposes a protected raise hook (<code>NotifyHealthChanged</code>) — a template method.</p>
+</div>
+
+<p class="score">Recall score: 0 / 0</p>
+</div>
+
+<h2>7. One weakness here to admit yourself</h2>
+<p>14 leaf classes reach the pool through <code>SingletonMono&lt;ApplicationController&gt;.CurrentSafe?.ObjectPool</code> — a service locator. It is null-safe so nothing crashes,
+but dependencies stop being visible in constructors. Your honest line: <em>"Objects fetch the pool through the hub today; next project I would inject the pool reference at spawn."</em></p>
+
+<h2>Primary source</h2>
+<p><a href="https://refactoring.guru/design-patterns/object-pool">Refactoring Guru — Object Pool pattern</a> and
+<a href="https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/keywords/event">Microsoft Docs — <code>event</code></a> for the invocation restriction.</p>
+
+<nav class="links">
+<strong>Related:</strong>
+<a href="./0001-wave-system-awaitable.html">Lesson 1 — Wave system &amp; Awaitable</a> ·
+<a href="./0003-events-and-state.html">Lesson 3 — Events, game state, input</a> ·
+<a href="../reference/architecture-cheat-sheet.html">Architecture cheat sheet (print this)</a><br>
+Ask your agent teacher anything unclear — it has the file:line audit of this project.
+</nav>
+
+</main>
+</body>
+</html>

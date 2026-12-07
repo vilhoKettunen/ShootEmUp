@@ -1,0 +1,199 @@
+=========================================================================
+FULL AUDIT FINDINGS F1..F33 (file:line evidence)
+Axis 1 raw spec coverage - Axis 2 strict rules §2.1-§2.8 - Axis 3 architecture - Axis 4 docs vs code.
+Severity: B blocker / M major / m minor / OK verified clean.
+Punch-list actions live in REMAINING-WORK.txt; this file is the evidence archive.
+=========================================================================
+
+## BLOCKERS
+
+F1 [B] Build portability: runtime assets outside the only real Resources folder (§2.5 §2.8)
+   Unity treats exactly ONE folder as loadable by name: Assets/Resources/ - which contains only PoolSpaceObjects.asset.
+   Outside it: Assets/Prefabs/Resources/ (PlayersShip, UI, 5 UIView prefabs), Assets/Scripts/Resources/WaveSequence.asset,
+   Assets/Scripts/AudioScripts/Resources/ (GameAudioMixer.mixer, AudioFxPlaylist.asset, SoundtrackPlaylist.asset).
+   ApplicationController.cs:78-95 LoadPrefabByGuid uses #if UNITY_EDITOR UnityEditor.AssetDatabase and otherwise Resources.Load;
+   the comment at :67 admits it works only "once the prefab is moved into a real Resources folder". GUID constants :70-71.
+   AudioController.cs:228-231 loads Resources.Load("GameAudioMixer") then calls mixer.GetFloat / FindMatchingGroups("Master").First()
+   with no null guard -> NRE in Awake in a build.
+   Consequence in a standalone build: "'UI' prefab not found" (:336), "'PlayersShip' prefab not found" (:399) -> no UI, no ship.
+   Lesson: a nested folder named Resources is just an ordinary folder; only the editor can resolve it by GUID.
+
+F2 [B] Spec requires sounds AND music - there is no music at all
+   All 8 MusicClip GUIDs in SoundtrackPlaylist.asset (70803312..., 889bab2e..., 42bb6be5..., 6e1c1e1d..., b0181325...,
+   9a2dd4d5..., 22568d14..., c09a4323...) resolve to no file. The only audio asset in the project is
+   Assets/SoundEffects/Laser_Shoot_1.wav (guid 660bfb31...).
+   Music cues that are therefore silent: ApplicationController :419 MenuIntro, :949 Track1, :1005 MenuIntro,
+   :1124 BattleIntro, :1131 Track1, :1493 Jing3.
+   The same laser wav is used for bomb (:1057), shoot (:1151), player death (:1262), pickups (:1303/:1311), enemy death (:1605).
+   Lesson: a ScriptableObject playlist can serialize perfectly while every entry points at a deleted file - verify by GUID search.
+
+F3 [B] No play-test since ~14 fix rounds (verification discipline)
+   FINAL-CHECKLIST.txt: STEP 1 ticked; STEPS 2-7 all "[ ] Verify:" unticked; STEP 8 wholly unticked (play matrix, Windows build
+   smoke test, zip due Sun 13 Dec 2026 00.00, one-PDF assembly, review rehearsal).
+   Meanwhile ApplicationController carries "FIXED 2026-12-07 round 6/6b/7/8/10/11/12/14/14c (verifier)" at :211, :286, :316,
+   :554, :623, :904, :1213, :1330, :1427, :1480, :863 - fourteen repair rounds derived from READING, not from PLAYING.
+   Lesson: fix rounds from code reading accumulate unverified assumptions; a checklist is honest only when verify boxes are ticked by observation.
+
+## MAJOR
+
+F4 [M] Spec: enemies must differ in SHOOTING DIRECTION - they do not
+   EnemyVulture / Falcon / Zigzag / Dropper / Tank / Boss prefabs all serialize the same weapon asset
+   (guid b50516f61890ac64aa53df6fa9317905 = ScriptableObjects/Weapons/Spread enemy.asset). Boss also points
+   volleyWeapon / aimedWeapon / radialWeapon (:283-289) at that same asset.
+   Only EnemyFalcon.cs:66 and EnemyZigzag.cs:57 override GetAimDirection(); Vulture/Tank/Dropper inherit Enemy.cs:369 -> Vector2.down.
+   Movement/speed/durability DO differ (Vulture 30HP/100pts, Falcon 60/150, Zigzag 25/200, Dropper 40/250, Tank 120/300, Boss 800/2000).
+   Lesson: one serialized asset reference copy-pasted across prefabs silently collapses per-object variation.
+
+F5 [M] Spec: 3 weapons x 5 levels - the five assets have identical stats
+   MachineGun / laser / Spread / Orbital / Plasma SOWeaponSpecs all serialize fireInterval 0.15, baseDamage 15,
+   damagePerLevel bytes 10,14,19,25,32 and the same shootAudioClip guid 660bfb31...; only bulletPrefab/bulletMovement differ.
+   task-09 / task-11 code-changes-and-why.txt describe a per-weapon balance pass as DONE - it never landed in the serialized bytes.
+   Lesson: for ScriptableObjects, a tuning claim is only true if the asset text changed.
+
+F6 [M] §2.2 violated on effect prefabs: Effect + SimpleSpriteAnimator on one GameObject
+   EffectExplosion.prefab and EffectPickup.prefab carry both scripts; Effect.cs:15 exposes public SimpleSpriteAnimator SpriteAnimator;
+   ApplicationController.cs:1690-1693 drives playback through it after pooling. SimpleSpriteAnimator.cs:33-39 exposes public Frames /
+   FramesPerSecond / Target.
+   Lesson: "one script per object" forces composition by inheritance or nested children, not component stacking.
+
+F7 [M] §2.1/§2.3: UiMainMenuButton is dead code but present on all 10 menu buttons
+   Referenced only inside itself (:8,:10,:11); no script calls it. Its guid d8becc7e52b8a5243b5aa429e6acb2c5 appears on 10 GameObjects:
+   UIView_MainMenu (:408,:638), UIView_PauseMenu (:334,:606,:878), UIView_Difficulty (:479,:1066,:1338), UIView_GameOver (:748,:1020).
+   Buttons already work through UiViewMainMenu onClick listeners.
+
+F8 [M] §2.8: public fields where [SerializeField] private is the compliant pattern
+   UiView.cs:15 DefaultState, :20 HideChildObject, :25 CloseWhenAnotherViewOpens (read only inside UiView);
+   UiElement.cs:10 public Transform Prefab never used anywhere, :13 ElementUILayer; UiLayerRoot.cs:22 LayerRoot;
+   12 public Button fields across UiViewMainMenu (:12-13), UiViewPauseMenu, UiViewDifficulty, UiViewGameOver - which is why
+   UiViewMainMenu.cs:19-26 needs null-guard LogErrors for its own buttons.
+   Good examples already in the project: UiViewHud.cs:21-33 and WeaponPickup.cs:22 use [SerializeField] private.
+
+F9 [M] Field shadowing: BossEnemy declares its own firingCts
+   Enemy.cs:138 private CancellationTokenSource firingCts; BossEnemy.cs:81 declares a SECOND one (:241-245, StopFiringLoops :267-275).
+   Enemy.StopFiring (:301-309) is private and can only touch the base field; BossEnemy.ResetObject (:160-162) calls StopFiringLoops.
+   If any base path runs without the boss override, boss loops keep firing on a deactivated pooled instance - the leak Enemy.cs:269-271 warns about.
+
+F10 [M] Native memory leak: generated wave textures are never destroyed
+   WaveGenerator.cs:43 new Texture2D(Width, rows, RGBA32, false) per normal wave; :81 per boss wave. WaveManager.cs:34 reuses only
+   bossTexture. No Destroy exists for these textures anywhere - an endless-lap game allocates one texture per wave forever.
+
+F11 [M] Play-mode domain reload is DISABLED while the design leans on statics - compensated by defensive code
+   EditorSettings.asset:29-30 m_EnterPlayModeOptionsEnabled: 1, m_EnterPlayModeOptions: 1.
+   Compensation: ApplicationController.cs:271-284 (serialized fields survive Play, Init uses force:true), :286-292 SweepStaleHubsAndUi,
+   :295-300 Time.timeScale restore, SingletonMono.cs:121/:132/:179 applicationIsQuitting and :207-243 live-instance lookups because
+   FindObjectsByType still lists DontDestroyOnLoad survivors at teardown; ReconcilePoolKeys (:442, called :925 and :1395).
+   Works, but it is the hardest surface to defend in a review and the least portable.
+
+F12 [M] §2.6: EnemyZigzag fetches Camera.main per shot while Enemy caches mainCamera
+   EnemyZigzag.cs:59 calls CameraHelper.TryMainCamera(out cam) inside its firing path; CameraHelper.cs:269 assigns cam = Camera.main - a Find per shot.
+   Enemy.cs:52 already holds protected Camera mainCamera, resolved once at :103/:115.
+
+## MINOR
+
+F13 [m] Spec scope + stale binding: five weapons where spec says three; hotkeys reach only three
+   InputSystem_Actions.inputactions:573 still binds <Keyboard>/anyKey on WeaponSelect alongside digit1 (:584), digit2 (:595), digit3 (:606).
+   InputController.cs:129-136 maps digit1->0, digit2->1, digit3->2, else -1; PlayerController.cs:149 guards index < weaponSpecs.Count.
+   Plasma and Orbital exist as pickups/pool rows (PoolSpaceObjects.asset :111-126) but cannot be selected by key.
+   AGENTS.md §3 claims the anyKey/e binding was deleted - the asset contradicts the doc.
+
+F14 [m] Name-string identity (§2.3 spirit)
+   UiViewDifficulty.cs:93 menuOrder = { "EnemyVulture", "EnemyFalcon", "EnemyZigzag", "EnemyDropper", "EnemyTank", "Obstacle" },
+   :94 weights {1,1,0.8,0.5,0.35,0.3}, :102 compares entry.prefab.name != menuOrder[i].
+   ApplicationController.cs:472 entry.prefab.name == playerPrefab.name adopts a pool key by name. A typo silently drops an enemy from the weights with no error.
+
+F15 [m] Service-locator reach: 14 leaf classes fetch the pool through the hub singleton
+   SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool in PlayerController.cs:254, Bullet.cs:174/208/217, BossEnemy.cs:359,
+   Collectable.cs:74/189, Enemy.cs:213/345/418/444, Obstacle.cs:69/158, WeaponPickup.cs:76. Null-safe (CurrentSafe :185-187), so nothing crashes -
+   but dependencies stop being visible in constructors (§2.7).
+
+F16 [m] Dead members that read as API
+   Enemy.cs:379 public virtual void Fire() has no callers; SpaceObject.cs:70 public virtual void Despawn() appears only in doc comments;
+   ApplicationController.cs:104 weaponPickupColorID declared and never used (SpawnWeaponPickup :1660-1664 picks randomly from weaponPickupKeys).
+
+F17 [m] No wave/lap readout on the HUD (spec HUD list itself is satisfied)
+   HandleWaveStarted (:1112-1116) increments wavesSurvived and Debug.Logs "Lap X wave Y"; comment :1107-1111 correctly explains UpdateLevel
+   belongs to weapon level. UiViewHud exposes lives/weapon/level/bombs/score/HP/boss bar only.
+
+F18 [m] §2.7 audio routing smell: the shoot event's clip argument is ignored
+   HandleShotFired (:1139-1152) receives (string weaponName, AudioClip clip) then calls PlaySoundEffect("Laser_Shoot_1", 0.7f, pitch).
+   Pitch switch (:1141-1146) maps only "Laser" and "Spread"; everything else incl. Orbital/Plasma defaults to PitchMachineGun.
+   Lesson: when an event signature carries data the handler ignores, intent and implementation have diverged.
+
+F19 [m] §2.6 lazy fetches on event paths (not per frame, but still repeated)
+   ApplicationController.cs:327 and :659 Ui.GetComponent<Canvas>() (BindUiCamera called from Init :331, StartNewGame :909,
+   ReconcileEventSystemNextFrame :547); :1450 CameraHelper.FindSprite(ship.gameObject) per grace window; :1688 FindSprite per effect spawn;
+   CameraHelper.cs:215 GetComponentsInChildren<SpriteRenderer per call; Collectable.cs:43 caches via FindSprite but re-looks up at :81, :94, :123.
+
+F20 [m] Documentation violates §5
+   documentation/ has task-01..05 and task-08..11 only - no task-06, no task-07. §5 requires plain .txt: PROJECT-OVERVIEW.md (259 lines),
+   WEAPON-PICKUP-WALKTHROUGH.md (191), CodeReview_StudyGuide.md (146) are Markdown. Lines over 158 chars:
+   IMPLEMENTATION-GUIDE-tasks-4-5.txt:224, task-03 dev-actions:223, task-05 dev-actions:209, task-01 dev-actions:182, task-04 code-changes:168.
+
+F21 [m] Stray files / cleanliness for the PDF and zip
+   Assets/Scripts/documentation/homework/Kettunen_vilho_osio9teht - Copy.cs compiles under a never-defined OSIO9_SUBMISSION guard;
+   Prefabs/Collectable/WeaponPickup_Orbitarl.prefab ("Orbitarl") referenced by PoolSpaceObjects.asset :116 guid cc47555f...;
+   test assets EnemyBullet_Spread 1.prefab/.asset and Weapons/"enemy bullet test.asset" remain, with the shared enemy weapon pointing at "EnemyBullet_Spread 1".
+
+F22 [m] ~120 lines of EventSystem ownership reconciliation inside the hub, keeper chosen by name
+   QueueEventSystemReconcile (:528-533), ReconcileEventSystemNextFrame (:539-641), EnsureEventSystem (:701-767),
+   SyncEventSystemStatics (:774-777), GateUiInputModule (:788-798); keeper chosen by gameObject.name == "EventSystem" (:577, :603, :730);
+   duplicates SetActive(false)+Destroy deferred (:586-587, :762-763). Correct and well commented, but needs a one-slide explanation, not a code read.
+
+F23 [m] Debug.Log spam on hot gameplay paths
+   Bullet.cs:150 and :157 log every hit with string interpolation; per-wave (:1115) and per-spawn (:1419) logs; pool warnings
+   (:380-382, :1337, :1383); EnemyWavePlayer warnings at BossStallWarnSeconds (:207-209) and MaxClearWaitSeconds (:130-132).
+
+F24 [m] bossLike() treats any enemy worth >=300 points as boss-like
+   ApplicationController.cs:1619 private static bool bossLike(Enemy enemy) => enemy is BossEnemy || enemy.ScoreValue >= 300; used for the
+   explosion pitch at :1605. Tank scores exactly 300, so it gets the deep boom - a balance number driving an audio decision.
+
+F25 [m] Hand-fabricated GUIDs and tightly clustered color keys in PoolSpaceObjects.asset
+   Seven rows use invented GUIDs (d0c0ffee1111111111111111000000e3/e4/e5/e6/e7/f1/f2/f3/f4) - they do resolve to real prefabs, but fragile
+   if the project moves between repositories. Color keys cluster: enemy bullets 4288246784-88, player bullet 4294942464,
+   enemy bullet 4294967040 (:135), effects 4278207999/4281335725. Pool keys objects by Color32 identity (ObjectPool.cs:31-39), so a
+   mistyped rgba silently merges two pools.
+
+F26 [m] Bombs implemented as a capped screen-clear rule, not "5 efficiency levels"
+   ApplicationController.cs:30 MaxBombs=5, :33 StartBombs=2, :36 BombDamageVsEnemy=250 with comment "boss (800 HP) survives one bomb: fair";
+   HandleBombPressed (:1051-1091) clears the screen and grants invulnerability (:1062-1067). Spec wording: "3 weapon types (plus bombs),
+   each with 5 efficiency levels". Defensible interpretation - STATE IT OUT LOUD rather than let it be discovered as a gap.
+
+## VERIFIED CLEAN (your presentation material)
+
+F27 [OK] §2.1 All five fixed controller classes exist with their course names and no leakage
+   ApplicationController.cs, PlayerController.cs, InputController.cs, UIController.cs, AudioScripts/AudioController.cs all present.
+   Audio calls live only in ApplicationController (:419-1605) and AudioController - no enemy or UI class touches AudioClip.
+   Input logic only in InputController (:68-210). Game state (lives/bombs/score/pause) only in ApplicationController (:120-175, :1023-1091).
+
+F28 [OK] §2.3 Zero Unity tags; identity done with types and interfaces
+   ProjectSettings/TagManager.asset tags: []; no CompareTag in any script. Routing uses is Enemy / is Obstacle / is PlayerController
+   (:870, :1073-1085), other is IDamageable d && !(other is PlayerController) (Bullet.cs:148), and Obstacle.cs:6 "Deliberately NOT IDamageable".
+
+F29 [OK] §2.6 Only six Update() methods, all arithmetic on cached references
+   Enemy.cs:111-136 (Move + recompute despawn bounds from cached mainCamera/spriteRenderer; comment :121-126 explains recomputation is not fetching),
+   Bullet.cs:185, PlayerController.cs:161, plus decorative ScrollingBackground and two UI helpers. InputController caches action handles in OnEnable (:51).
+
+F30 [OK] §2.4 Plain-C# logic layer with no MonoBehaviour inheritance
+   ObjectPool.cs, WaveManager.cs, EnemyWavePlayer.cs, WaveGenerator.cs (:2 comment "Texture2D + Color32 only"), MovementPatterns.cs:2 "Vector2 ONLY",
+   EassingFunctions.cs:1-3 (namespace Kryz.Tweening, no UnityEngine). AsyncRunner.cs:16/:22 is the single MonoBehaviour hosting Awaitable loops.
+
+F31 [OK] §2.5 Boots from any scene with fallback camera and fallback EventSystem
+   [RuntimeInitializeOnLoadMethod(BeforeSceneLoad)] OnInit (:192-203); FallbackCamera (:131) used at :810/:903; EnsureEventSystem creates
+   "Game EventSystem" when the scene has none (:708-717, map.unity has none); UI instantiated from a prefab (:310-314); pool root created at runtime (:362-364).
+
+F32 [OK] §2.7 Push-only HUD with symmetric += / -= on every path
+   UiViewHud receives UpdateScore/Lives/Bombs/Weapon/Level/SetBossBarVisible only from ApplicationController (:1157-1166, :1286, :1301-1311, :1598, :1779-1791).
+   Player subscriptions added per instance (:1716-1727), removed by instance (:1731-1742) and wholesale (:1745-1758); wave/pool handlers unsubscribed in OnDestroy (:843-859);
+   PoolReturnBridge named handler (:868-873) filters gameplay types so bullets cannot reset the stall clock. HandleEnemyDied claims the kill before paying it (:1589).
+
+F33 [OK] Spec boss + lives + ramp implemented, data-driven
+   BossEnemy.cs overrides Awake / Init (:95) / ResetObject (:160) / Move / GetAimDirection (:211) / TakeDamage (:223) / StartFiring (:241) / Shoot (:262),
+   with volley/aimed/radial weapons and InPhaseTwo (:314). MaxLives=5 (:27), StartLives=3 (:32), PointsPerExtraLife=10000 (:34) with milestone loop (:1610-1615).
+   WaveManager.cs:43 Clamp(WavesPerLap,1,10) - tighten to 5..10 to match the spec wording exactly; ramp :184-190 IntervalScale x0.8 floor .25 / SpeedScale x1.15 cap 2.
+   UiViewDifficulty.cs:54-55 slider 5..10 labelled "spec: boss after 5-10 waves".
+
+=========================================================================
+AUDIT CORRECTIONS (two report claims were wrong and were re-verified)
+ - The AudioMixer DOES exist; the defect is that it sits outside Assets/Resources/ plus a missing null guard, not a missing file.
+ - EnemyDropper DOES fire: "Spread enemy.asset" bulletPrefab resolves to EnemyBullet_Spread 1.prefab.
+=========================================================================

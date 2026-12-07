@@ -53,9 +53,17 @@ public class EnemyZigzag : Enemy
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
     }
 
-    /// <summary>Aim sideways: toward the nearest screen edge (the zigzag's signature).</summary>
+    /// <summary>Aim sideways: toward the nearest screen edge (the zigzag's signature).
+    /// Uses the camera CACHED by Enemy (§2.6) — re-fetching Camera.main per shot would
+    /// reintroduce exactly the lookup the base class removed.</summary>
     protected override Vector2 GetAimDirection()
     {
+        if (mainCamera != null)
+        {
+            Vector3 viewport = mainCamera.WorldToViewportPoint(transform.position);
+            return viewport.x < 0.5f ? Vector2.left : Vector2.right;
+        }
+        // Fallback only if the base cache is somehow empty (Awake not run yet).
         if (CameraHelper.TryMainCamera(out Camera cam))
         {
             Vector3 viewport = cam.WorldToViewportPoint(transform.position);

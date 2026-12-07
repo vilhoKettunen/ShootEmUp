@@ -1,0 +1,175 @@
+=========================================================================
+24 QUESTIONS THE TEACHER AND PEERS WILL ASK - with strong answers
+Format per item: question -> answer -> the line to point at.
+Answers are written so you can say them out loud. Keep your own words on top of these.
+=========================================================================
+
+--- ARCHITECTURE ---
+
+Q1. Where do lives, score and bombs live, and why not in PlayerController?
+A: In ApplicationController. Lives 3 (StartLives :32), cap 5 (MaxLives :27), bombs cap 5 (:30). §2.7 says the game
+   state belongs to one owner; the ship is a pooled object that gets destroyed and re-created between lives, so it
+   cannot be the keeper of run-wide state. PlayerController only reports "I died".
+Point at: ApplicationController.cs:27-34, HandlePlayerDied :1177.
+
+Q2. Why events instead of direct references between Enemy and ApplicationController?
+A: Direction of dependency. An enemy should not know about the UI, audio or scoring - that would be functionality
+   leaking (§2.7). Enemy raises OnEnemyDied (:159); the hub subscribes and pays score, plays sound, spawns a drop.
+   The enemy reports a fact; the hub decides what it means.
+Point at: Enemy.cs:159, ApplicationController.cs:1575 HandleEnemyDied.
+
+Q3. Who unsubscribes, and where? What leaks if you forget?
+A: Every += has a matching -= on every exit path: player per-instance in SubscribePlayerEvents (:1716) /
+   UnsubscribePlayerEvents (:1731), wave handlers in OnDestroy (:843-859). Handlers are named methods, not lambdas,
+   precisely so -= can remove the same delegate. Forget it and a dead object keeps receiving events - the classic
+   Unity memory leak, and here also double scoring.
+Point at: ApplicationController.cs:843-859, :1716-1742.
+
+Q4. What happens if I start your game from an empty scene?
+A: It still runs. [RuntimeInitializeOnLoadMethod(BeforeSceneLoad)] (:192) creates the hub before the scene loads.
+   If there is no usable camera, FallbackCamera (:131) creates one at the same ortho size and z as the authored
+   cameras so spawn math matches. If the scene has no EventSystem, EnsureEventSystem (:708) creates one - map.unity
+   has none and still works. Nothing functional looks for an object that "should be in the scene".
+Point at: ApplicationController.cs:192, :131, :708.
+
+Q5. Why is InputController separate from PlayerController?
+A: §2.1 names it as a fixed controller and §2.7 forbids PlayerController handling input. InputController owns the
+   InputSystem actions and exposes intent as events (OnMove, OnFireDown, OnBombPressed, OnWeaponSelect, OnPausePressed).
+   PlayerController moves; it never reads a device. That is why swapping keyboard for gamepad touches one file.
+Point at: InputController.cs:30-38, :68 OnEnable, PlayerController.cs:105-125.
+
+Q6. Instance vs Current on the controllers - why two?
+A: Boot needs the object before its lifecycle callbacks run: SingletonMono.Instance creates the GameObject and adds
+   the component, but a freshly added Awake/Start only runs next frame, and ApplicationController subscribes
+   immediately. Consumers use Current, which is the safe "already initialised" accessor. InputController wires its
+   actions in OnEnable/OnDisable for exactly this reason (:62-68 comment).
+Point at: InputController.cs:62-68, Helper/SingletonMono.cs.
+
+Q7. Is ApplicationController a god object? It is 1793 lines.
+A: Honest answer: it is the widest class and that is my main criticism of myself. But what it holds is one concern -
+   game state and routing between systems - and it does not implement any system's internals: pooling, waves,
+   movement, weapons and views each live in their own class. Next project I would split presentation routing
+   (HUD/audio) out of state routing, and extract the EventSystem ownership helpers (:528-798) into a helper class.
+Point at: ApplicationController.cs:5-21 (its own doc comment lists exactly what it owns).
+
+--- OOP ---
+
+Q8. Show inheritance doing real work.
+A: SpaceObject -> Enemy -> BossEnemy, and SpaceObject -> Bullet / Collectable / Obstacle / PlayerController.
+   Enemy declares the skeleton as virtual: Move (:361), GetAimDirection (:369), Shoot (:340), TakeDamage (:184),
+   Die (:208), Init (:220), ResetObject (:273). Five concrete enemies override only what differs. That is polymorphism:
+   the wave player spawns SpaceObject and never knows which enemy it got.
+Point at: Enemy.cs:361-369, BossEnemy.cs overrides, EnemyZigzag.cs:57.
+
+Q9. Why is IDamageable an interface instead of a base class or a tag?
+A: Damage is a capability, not a category. Obstacle deliberately does NOT implement it (:6) - it can be cleared by the
+   bomb rule but cannot be shot. A shared base class would force obstacles to carry health they do not use. And tags are
+   forbidden (§2.3): a tag string is checked at runtime and invisible to the compiler.
+Point at: IDamageable.cs, Obstacle.cs:6, Bullet.cs:148.
+
+Q10. What does `where T : SpaceObject` guarantee? What breaks without it?
+A: It guarantees the argument is a pooled type, so Get can call Init() and Return can call ResetObject() on the base
+   contract, and the returned reference is statically typed - caller gets a Bullet, not a GameObject to cast. Without
+   it the pool would need casts everywhere and could accept anything, so the compile-time safety disappears.
+Point at: ObjectPool.cs:227 Get<T>, :123 Return<T>.
+
+Q11. Why is Weapon immutable?
+A: IncreaseLevel returns a NEW Weapon at level+1 instead of mutating. A weapon instance is then a value that cannot be
+   half-updated, so no code can leave it in an inconsistent state mid-frame, and the same instance can be shared safely.
+   It also keeps Weapon plain C# (§2.4): stats + arithmetic, no engine.
+Point at: Logic/Weapon.cs:17-70.
+
+Q12. Where does "collecting a different weapon keeps the level" happen?
+A: PlayerController.Collect (:443). It compares the pickup's SOWeaponSpecs with the current one: equal -> level+1
+   clamped to MaxLevel; different -> swap the Weapon instance but pass the SAME global currentLevel. Rebirth (:424)
+   resets type and power on death, per spec. The level is global because the spec makes it a player rule, not a weapon rule.
+Point at: PlayerController.cs:443-457, :424-429.
+
+Q13. Why two physics adapters in SpaceObject? Is that duplication?
+A: Not duplication - one guard set, one hook. OnTriggerEnter2D fires only when both colliders are triggers; a solid-vs-solid
+   contact arrives as OnCollisionEnter2D instead. Both run the same IsActive/IsAlive guards and call the same protected
+   virtual OnCollision (:130). Without the twin adapter, a solid obstacle would never reach the ship's collision logic.
+Point at: SpaceObject.cs:145, :158, :130.
+
+Q14. Why does Enemy expose NotifyHealthChanged instead of BossEnemy raising OnHealthChanged itself?
+A: C# only allows the declaring class to invoke its own event. So the base exposes a protected raise hook (:169) and
+   BossEnemy calls it when it announces HP for the HUD boss bar or switches phase. That is the template-method pattern -
+   the base owns the event, subclasses own when it fires.
+Point at: Enemy.cs:165-171.
+
+--- DESIGN / PATTERNS ---
+
+Q15. Why Dictionary AND Queue in the pool? And why two dictionaries?
+A: Queue gives O(1) take-from-front and enqueue-to-back - the pool is FIFO, which spreads reuse across instances.
+   The prefab->Queue dictionary makes one queue per prefab. The instance->prefab dictionary is the reverse map: when any
+   object calls Return() we must find its queue without a tag, a name lookup or a component search (§2.3, §2.6).
+Point at: ObjectPool.cs:31-32, :127 TryGetValue.
+
+Q16. Why are Init()/ResetObject() hooks better than the pool knowing each object's fields?
+A: Inversion of knowledge. The pool calls a base-contract hook; the object resets itself. Adding a new pooled type needs
+   zero changes in ObjectPool - open/closed principle, and it keeps pooling logic out of every game class.
+Point at: SpaceObject.cs:91 Init, :108 ResetObject, ObjectPool.cs:278 so.Init().
+
+Q17. Why key some pools by Color32?
+A: The wave pipeline reads pixels, so a spawn request arrives as a color, not a prefab reference. RegisterColor (:191)
+   maps color -> prefab; alpha is forced to 255 so lookup and registration always match, and default(Color32) (alpha 0)
+   becomes a safe "unset" sentinel. It also means effects can be requested by color for tinting explosions.
+Point at: ObjectPool.cs:191-219, EnemyWavePlayer.cs:338 FindPrefabByColor.
+
+Q18. Where is your Singleton, and why that one and not more?
+A: SingletonMono<T> (:helper) for the things that must be exactly one and reachable globally: ApplicationController,
+   InputController, AudioController, AsyncRunner. Everything else is injected through constructors - ObjectPool,
+   EnemyWavePlayer and WaveManager are plain objects the hub creates and hands references to. Player is deliberately NOT
+   a singleton because it is pooled; it exposes static snapshots CurrentPlayer / CurrentPosition set from OnEnable/OnDisable.
+Point at: Helper/SingletonMono.cs, PlayerController.cs (CurrentPlayer/CurrentPosition), WaveManager.cs:45 ctor.
+
+Q19. What is data-driven here? Name three assets.
+A: SOPoolSpaceObjects - every poolable prefab, its initial size and its ColorID; SOWeaponSpecs - fire interval, damage per
+   level 1..5, bullet prefab, shoot clip; SOMovementParameters - movement parameters for the pattern functions;
+   SOWaveSequence - optional authored waves (empty = procedural). So adding content is data, not code.
+Point at: ScriptableObjects/*.cs, ApplicationController.cs:373-392 registration loop.
+
+--- ASYNC / WAVES (your weak area - rehearse until automatic) ---
+
+Q20. Why Awaitable and not a coroutine?
+A: A coroutine needs a MonoBehaviour host. The course rule (§2.4) says inherit MonoBehaviour only when necessary, and the
+   wave logic should stay plain C# so it is testable. Unity 6000.5 ships Awaitable but NOT the .Coroutine() launcher - that
+   extension lives in a separate assembly which this project does not reference. So AsyncRunner, one singleton MonoBehaviour,
+   converts an Awaitable into a coroutine (:22-24). Enemy firing loops and the lap chain both go through it.
+Point at: AsyncRunner.cs:16-24, WaveManager.cs:70, Enemy.cs:285-298.
+
+Q21. What breaks if you forget the CancellationToken when returning to the menu?
+A: The suspended awaits never resume with a reason, so the lap loop keeps running behind the menu: waves spawn while the
+   player is gone, and the old chain fights the new session's chain. Cancel() + token on every await makes the whole nested
+   chain throw OperationCanceledException, which WaveManager catches as an expected exit (:136) and AsyncRunner treats as a
+   normal end (:72). StopWaves() also disposes the CTS (:79).
+Point at: WaveManager.cs:74-83 StopWaves, :136 catch; EnemyWavePlayer.cs:244/:256 token on every await.
+
+Q22. Your waves are random - how are they still "scripted"?
+A: The seed. WaveManager.cs:49 creates System.Random(seed). Same settings plus same seed produce a byte-identical texture,
+   so the sequence is reproducible exactly like an authored level; nothing depends on wall clock or physics order. And the
+   boss is NOT random - GenerateBossWave (:79) writes one fixed gold pixel in the middle column.
+Point at: WaveManager.cs:45-50, WaveGenerator.cs:79-88.
+
+Q23. Why encode a wave as a Texture2D instead of a list or a ScriptableObject?
+A: Because the teacher's task-8 pipeline already reads pixel grids: RGB = pool ColorID, black = empty, rows bottom-to-top =
+   spawn order. Keeping that contract means my generator and his player agree without new plumbing, and the grid is inspectable
+   as an image. It also keeps the generator free of Unity services - only Color32 (:2 comment).
+Cost I would fix: those textures are native objects and are never destroyed (F10).
+Point at: WaveGenerator.cs:2-7, EnemyWavePlayer.cs:246-291.
+
+Q24. How does the game know a wave is finished?
+A: Two rules. Normal waves: wait until nothing gameplay-active remains OR everything has left the screen
+   (WaitForWaveClearAsync :116), with a 45s cap so a stuck object cannot freeze the endless loop (:64). Boss wave: wait for
+   zero active gameplay objects, because the boss hovers and never self-recycles - it leaves play only by dying (:180), plus a
+   30s watchdog that logs the culprits and continues (:55, :207). It wakes on the OnActiveObjectLeft event raised from the
+   pool's single Return choke point, with a 0.25s poll as fallback - never per frame (§2.6).
+Point at: EnemyWavePlayer.cs:116, :180, :50 NotifyObjectLeft, ObjectPool.cs:154 OnObjectReturned.
+
+=========================================================================
+IF YOU ONLY MEMORIZE FOUR SENTENCES, MEMORIZE THESE
+1. "Plain C# for logic, MonoBehaviour only where Unity is required - AsyncRunner is the single seam."
+2. "No tags: identity by type and capability interfaces, checked at compile time."
+3. "The pool keys by prefab instance and reverse-maps instance to prefab, so Return needs no lookup."
+4. "Same settings + same seed = identical wave; that is what makes generated waves still scripted."
+=========================================================================

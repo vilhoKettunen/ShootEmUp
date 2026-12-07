@@ -859,10 +859,18 @@ public class ApplicationController : SingletonMono<ApplicationController>
         }
     }
 
-    /// <summary>Named bridge handler so OnDestroy can unsubscribe it (§2.7).</summary>
+    /// <summary>Named bridge handler so OnDestroy can unsubscribe it (§2.7).
+    /// FIXED 2026-12-07 round 14: only a gameplay object leaving play is a pacing beat. The boss-fight
+    /// stall clock RESETS whenever an object leaves play, and bullets/effects stream constantly — so any
+    /// live bullet returning kept resetting it forever and the watchdog could never fire while one enemy
+    /// sat parked in view (the reported "Boss-fight wait stalled 30s" warning is exactly that case).
+    /// One beat per real departure (§2.7: the pool reports facts, the hub decides which ones matter).</summary>
     private void PoolReturnBridge(SpaceObject obj)
     {
-        wavePlayer?.NotifyObjectLeft();
+        if (obj is Enemy || obj is Obstacle || obj is Collectable)
+        {
+            wavePlayer?.NotifyObjectLeft();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -926,6 +934,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         isPlaying = true;
         isPaused = false;
         deathInFlight = false; // round 10: a fresh run starts with no death ritual in progress
+        wavesSurvived = 0;     // round 14: the Game Over readout counts THIS run's waves only
         TotalScore = 0;
         scoreLifeThreshold = PointsPerExtraLife;
         Lives = StartLives;
@@ -952,7 +961,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
         InputController.Current?.SetGameplayInput(true); GateUiInputModule();
     }
 
-    /// <summary>Pause-menu "Resume": unpause + gameplay input back on.</summary>
+    /// <summary>Pause-menu "Resume": unpause + gameplay input back on.
+    /// FIXED 2026-12-07 round 14b: the run's HUD must come back with the game. Showing the pause menu hid
+    /// every other view (UIController.ShowUiView hides the rest) and nothing restored them, so after Esc the
+    /// HUD stayed invisible until Play was restarted — from either entry point (Esc key or the button).
+    /// Show() is idempotent (§2.7 UIController owns visibility; this hub only names the live run's view).</summary>
     public void ResumeGame()
     {
         if (!isPlaying || !isPaused) return;
@@ -960,6 +973,22 @@ public class ApplicationController : SingletonMono<ApplicationController>
         Time.timeScale = 1f;
         InputController.Current?.SetGameplayInput(true); GateUiInputModule(); // clicks flow again (§2.7)
         AudioController.PauseAudioListener(false);
+
+        Ui?.ShowUiView<UiViewHud>()?.Show();
+        UiViewHud.Instance?.SetBossBarVisible(wavePlayer != null && BossInPlay());
+    }
+
+    /// <summary>True while a boss is one of the objects still in play. Reads the pool registry the wave
+    /// pipeline already owns — no scene Find (§2.5/§2.6), called once per resume, never per frame.</summary>
+    private bool BossInPlay()
+    {
+        if (ObjectPool == null) return false;
+        List<SpaceObject> active = ObjectPool.EnumerateActive();
+        for (int i = 0; i < active.Count; i++)
+        {
+            if (active[i] is BossEnemy) return true;
+        }
+        return false;
     }
 
     /// <summary>Pause-menu "New game": back to difficulty select, run aborted.</summary>
@@ -997,7 +1026,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         if (isPaused)
         {
-            ResumeGame();
+            ResumeGame(); // restores the HUD too — see the round-14b note there (§2.7 one resume path)
             Ui?.GetUiView<UiViewPauseMenu>()?.Hide();
             return;
         }
@@ -1065,6 +1094,16 @@ public class ApplicationController : SingletonMono<ApplicationController>
     // Wave events → HUD / music / speed ramp
     // ------------------------------------------------------------------
 
+    /// <summary>Rounds the player actually survived, counted HERE so Game Over can report it.
+    /// FIXED 2026-12-07 round 14: the view used to print WaveManager.CurrentLap, and StopWaves() zeroes
+    /// that property — which EndRun() now calls BEFORE ShowResult — so a run that killed the boss and then
+    /// died reported "wave group 0". A completed lap is also not what the player saw: many waves happen
+    /// inside one lap. The hub counts wave starts as they happen (§2.7: game state belongs to the hub,
+    /// WaveManager stays UI-agnostic §2.4).</summary>
+    private int wavesSurvived;
+
+    public int WavesSurvived => wavesSurvived;
+
     /// <summary>WaveManager: a normal wave started. Play-test trail only — the HUD
     /// "Level:" readout belongs to the WEAPON LEVEL (spec: HUD shows weapon + its
     /// level), so the wave index must NOT write through UpdateLevel (verifier caught
@@ -1072,12 +1111,15 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// until then the console trail carries the lap/wave info.</summary>
     private void HandleWaveStarted(int lap, int waveIndex)
     {
+        wavesSurvived++; // counted on arrival: this is a wave the player got to fight
         Debug.Log("[ApplicationController] Lap " + lap + " wave " + (waveIndex + 1)); // play-test trail (§STEP 7)
     }
 
-    /// <summary>WaveManager: the boss wave started — boss bar on, battle music.</summary>
+    /// <summary>WaveManager: the boss wave started — boss bar on, battle music. The boss IS a wave of the
+    /// lap, so it counts too; the player fought it and (usually) beat it.</summary>
     private void HandleBossWaveStarted(int lap)
     {
+        wavesSurvived++;
         UiViewHud.Instance?.SetBossBarVisible(true);
         AudioController.Instance.PlayTrack("BattleIntro", 1f, 1f);
     }
@@ -1168,6 +1210,13 @@ public class ApplicationController : SingletonMono<ApplicationController>
         if (deathInFlight || Player != thisShip)
         {
             // Duplicate or foreign report: retire the reporting ship only, never the tracked one.
+            // FIXED 2026-12-07 round 14c (verifier finding 1): ALWAYS return here. The ritual retires the
+            // tracked ship and sets Player = null, so falling through would read Player.transform.position on
+            // a null reference — a NullReferenceException inside Unity's physics callback for every duplicate
+            // report of the same crash. A FOREIGN ship (Player != thisShip) is retired because it is not the
+            // hull we are respawning; OUR OWN duplicate (deathInFlight already true) is already queued by the
+            // first pass, so Return here is rejected by the pool's queued guard and nothing is double-counted
+            // (§2.7 one owner per fact, §2.3 state decides — not control flow).
             UnsubscribePlayerEvents(thisShip);
             ObjectPool.Return(thisShip);
             return;
@@ -1176,7 +1225,8 @@ public class ApplicationController : SingletonMono<ApplicationController>
         deathInFlight = true;
 
         // Capture BEFORE the ship is retired: Return() deactivates it, and the explosion must still be
-        // drawn where the crash happened.
+        // drawn where the crash happened. Player is non-null here — the guard above rejects every report
+        // that does not belong to the tracked live ship.
         Vector3 position = Player.transform.position;
 
         // FIXED 2026-12-07 round 9 ("HP is 0 but I am not respawning and cannot pick up anything"):
@@ -1215,12 +1265,17 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         if (!isPlaying) { deathInFlight = false; return; } // no run to continue: the ship is dead and that is fine
 
+        // FIXED 2026-12-07 round 14b — why "HP hits 0 and nothing respawns anymore". Several collisions can
+        // raise TakeDamage inside ONE physics step, so this handler may run more than once for one crash. The
+        // debounce above rejects every duplicate (deathInFlight is set at the start of the ritual and stays
+        // set until RespawnAfterDelay respawns), so control reaches here exactly ONCE per crash: one crash
+        // costs exactly one life and queues exactly one respawn (§2.7 the hub owns run state).
         if (Lives > 1)
         {
             Lives--;
             UiViewHud.Instance?.UpdateLives(Lives);
             StartCoroutine(RespawnAfterDelay());
-            deathInFlight = false; // the respawn path re-arms input; a later death must be handled again
+            // The latch stays set while the respawn coroutine is pending; it clears there.
         }
         else
         {
@@ -1264,6 +1319,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
     private System.Collections.IEnumerator RespawnAfterDelay()
     {
         yield return new UnityEngine.WaitForSecondsRealtime(RespawnDelay);
+
+        // The death ritual's latch belongs to whoever is respawning the ship: once this coroutine has
+        // waited out the delay the ritual is over, so a later crash is handled again (§2.7). Cleared on
+        // every exit path below as well.
+        deathInFlight = false;
 
         if (!isPlaying) yield break; // menu/quit/game-over during the delay
 
@@ -1425,7 +1485,9 @@ public class ApplicationController : SingletonMono<ApplicationController>
         EndRun();
 
         UiViewGameOver view = Ui?.ShowUiView<UiViewGameOver>();
-        view?.ShowResult(TotalScore, CurrentLap);
+        // Report the waves the player actually fought, not WaveManager.CurrentLap: EndRun() above already
+        // called StopWaves(), which zeroes CurrentLap (round 14 — "wave group 0" after a long run).
+        view?.ShowResult(TotalScore, wavesSurvived);
         view?.Show();
 
         AudioController.Instance.PlayTrack("Jing3", 1f, 1f);
@@ -1554,7 +1616,10 @@ public class ApplicationController : SingletonMono<ApplicationController>
     }
 
     /// <summary>Big enemies get the deep explosion pitch (Tank + Boss).</summary>
-    private static bool bossLike(Enemy enemy) => enemy is BossEnemy || enemy.ScoreValue >= 300;
+    /// <summary>Deep explosion pitch for the boss only — decided by TYPE, not by a score
+    /// threshold. A numeric proxy behaves like a tag: Tank scores exactly 300 and would
+    /// otherwise get the boss boom (§2.3 spirit: identity comes from types).</summary>
+    private static bool bossLike(Enemy enemy) => enemy is BossEnemy;
 
     /// <summary>The drop roll: guaranteed for Dropper, otherwise weighted rolls.</summary>
     private void RollDrop(Enemy enemy)

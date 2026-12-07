@@ -9,8 +9,8 @@ using UnityEngine.UI;
 public class UiViewMainMenu : UiView
 {
     [Header("Main Menu Buttons")]
-    public Button ButtonNewGame;
-    public Button ButtonQuit;
+    [SerializeField] private Button ButtonNewGame;
+    [SerializeField] private Button ButtonQuit;
 
     protected override void Awake()
     {

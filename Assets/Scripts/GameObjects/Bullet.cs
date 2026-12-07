@@ -127,9 +127,14 @@ public class Bullet : SpaceObject
         // overlap the shooter's collider on the first physics step).
         if (other == owner) return;
 
-        // One hit per bullet: Return() deactivates the instance, and SpaceObject's
-        // adapters already require IsActive on BOTH sides — but a bullet that is
-        // spent mid-frame (e.g. lifespan expiry in Update) must not damage again.
+        // FIXED 2026-12-07 round 14: SpaceObject raises its hook from BOTH OnTriggerEnter2D and
+        // OnCollisionEnter2D, and several targets can overlap one bullet inside the SAME physics step.
+        // The first pass Deactivate()s this instance; a later pass in the same step still reaches us,
+        // damages again, and calls Return on an instance already queued — hence "[ObjectPool] … returned
+        // while already queued". IsActive is the "spent" flag (Deactivate sets it false, Init re-arms it),
+        // so the guard above is what stops both the duplicate damage and the duplicate Return. Do NOT gate
+        // on IsAlive here: a bullet never dies, and SpaceObject.Deactivate leaves IsAlive true (§2.3 state
+        // decides, not order).
         if (!IsActive) return;
 
         // Invulnerability window: shots pass through a freshly respawned ship.
@@ -191,17 +196,24 @@ public class Bullet : SpaceObject
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
 
         // Recycle when the bullet leaves the camera view — cached refs (§2.6).
+        // Deactivate FIRST: a Return without deactivating leaves this instance enabled while it sits in
+        // the queue, and any later path in the same frame (a second Update pass, another collision) would
+        // Return it again → "[ObjectPool] … returned while already queued". IsActive is the bullet's
+        // "spent" flag: Update bails on it above and OnCollision bails on it, so deactivating here closes
+        // every double-return path (§2.3 state decides, not order). Init() re-arms it on reuse.
         if (spriteRenderer != null && mainCamera != null &&
             !CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera))
         {
+            Deactivate();
             SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
             return;
         }
 
         // Lifespan: 0 = forever; otherwise the bullet returns to the pool on
-        // its own even if it never hits anything.
+        // its own even if it never hits anything. Same deactivate-before-Return rule.
         if (movementParameters.Duration > 0f && elapsed >= movementParameters.Duration)
         {
+            Deactivate();
             SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
         }
     }

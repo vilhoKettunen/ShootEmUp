@@ -78,7 +78,11 @@ public class BossEnemy : Enemy
     /// <summary>startHealth cached here for the phase threshold + boss-bar max.</summary>
     private int startHealthValue;
 
-    private CancellationTokenSource firingCts;
+    // NOTE 2026-12-07: this class used to declare its OWN `firingCts` field. Enemy's one was
+    // private, so C# silently gave the boss a SECOND field of the same name (field shadowing) —
+    // Enemy.StopFiring() could only cancel the base token and the boss's two loops kept firing
+    // on a deactivated pooled instance. The token is now owned by Enemy and reached through the
+    // protected FiringTokenSource / EnsureFiringToken() accessors: one owner, one cleanup (§2.7).
 
     protected override void Awake()
     {
@@ -237,12 +241,13 @@ public class BossEnemy : Enemy
         }
     }
 
-    /// <summary>Two concurrent firing loops (volley+aimed, plus radial in phase 2).</summary>
+    /// <summary>Two concurrent firing loops (volley+aimed, plus radial in phase 2).
+    /// The token comes from the BASE class so base cleanup cancels these loops too.</summary>
     public override void StartFiring()
     {
-        if (firingCts != null) return; // already firing
-        firingCts = new CancellationTokenSource();
-        CancellationToken token = firingCts.Token;
+        CancellationTokenSource cts = EnsureFiringToken();
+        if (cts == null) return; // already firing
+        CancellationToken token = cts.Token;
 
         // .Coroutine() does not exist in this Unity version (separate assembly); the
         // shared AsyncRunner MonoBehaviour starts both loops (§2.4/§2.5).
@@ -263,15 +268,11 @@ public class BossEnemy : Enemy
     {
     }
 
-    /// <summary>Stops both loops. Cancel flows through every await (token pattern).</summary>
+    /// <summary>Stops both loops by cancelling the BASE token, so base and boss loops
+    /// share one lifetime. Cancel flows through every await (token pattern).</summary>
     private void StopFiringLoops()
     {
-        if (firingCts != null)
-        {
-            firingCts.Cancel();
-            firingCts.Dispose();
-            firingCts = null;
-        }
+        StopFiring(); // protected in Enemy — cancels + disposes the single token
     }
 
     /// <summary>Loop 1: fan volley + aimed shot, both faster in phase 2.</summary>

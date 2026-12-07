@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 3 — Events, game state and the responsibility split</title>
+<link rel="stylesheet" href="../assets/course.css">
+<script src="../assets/quiz.js"></script>
+</head>
+<body>
+<main>
+
+<p class="kicker">Lesson 0003 · Observer pattern · §2.1 / §2.7 responsibility split</p>
+<h1>Who owns what, and how systems talk without touching</h1>
+<p class="lede">The architecture criterion (20&nbsp;%) is graded on <em>luokkien vastuualueet, järjestelmien välinen kommunikointi, riippuvuudet</em> —
+class responsibilities, inter-system communication, dependencies. This lesson gives you both the map and the defence.</p>
+
+<h2>1. The four controllers and their single jobs</h2>
+<table>
+<tr><th>Class</th><th>Owns</th><th>Never does</th></tr>
+<tr><td><code>ApplicationController</code></td><td>Game state: lives, bombs, score, pause, game over. Owns pool + wave pipeline. Routes all audio calls.</td><td>Implement pooling, wave, movement or weapon internals</td></tr>
+<tr><td><code>InputController</code></td><td>The InputSystem actions; exposes intent as events.</td><td>Move anything, decide anything about gameplay</td></tr>
+<tr><td><code>UIController</code> + <code>UiView</code> subclasses</td><td>Which view is showing; HUD elements.</td><td>Game logic, reading state each frame</td></tr>
+<tr><td><code>AudioController</code></td><td>Music tracks and SFX playback, mixer groups.</td><td>Deciding <em>when</em> a sound belongs — the hub decides</td></tr>
+<tr><td><code>PlayerController</code></td><td>Ship movement, weapon selection/leveling, its own health.</td><td>Audio, input devices, game state</td></tr>
+</table>
+
+<p><strong>The test you can run live in class:</strong> grep for which classes touch each concern. Audio appears only in
+<code>ApplicationController</code> and <code>AudioController</code>; input only in <code>InputController</code>; lives/score/bombs only in
+<code>ApplicationController</code>. Say: <em>"Rule §2.1 says controller functionality must not leak — I can prove it by searching which files mention each concern."</em></p>
+
+<h2>2. Observer: events, not references</h2>
+<pre><code>// Enemy.cs:159-162 — the enemy reports facts, nothing more
+public event Action&lt;Enemy&gt; OnEnemyDied;
+public event Action&lt;int, int&gt; OnHealthChanged;
+
+// ApplicationController subscribes and decides what the fact MEANS
+enemy.OnEnemyDied += HandleEnemyDied;   // score + sound + drop + wave pacing</code></pre>
+<p><strong>Say:</strong> <em>"An enemy must not know about scoring, audio or the HUD — that would be leakage. It raises an event; the hub listens.
+The dependency points from the hub to the enemy, never the other way."</em></p>
+
+<h3>Event discipline: every += has a matching -=</h3>
+<pre><code>// ApplicationController.cs:843-859 (OnDestroy) and :1716-1742 (per player instance)
+waveManager.OnWaveStarted      -= HandleWaveStarted;
+waveManager.OnWaveStarted      += HandleWaveStarted;
+SubscribePlayerEvents(instance);   // named handlers, not lambdas
+UnsubscribePlayerEvents(instance);</code></pre>
+<p><strong>Why named methods instead of lambdas:</strong> <code>-=</code> must remove the <em>same delegate</em>. A lambda you cannot name is a delegate you cannot remove.
+Forget an unsubscribe and a dead object keeps receiving events — the classic Unity leak, and here also double scoring.</p>
+
+<h2>3. The idempotence trick worth presenting: claim before you pay</h2>
+<pre><code>// ApplicationController.cs:1575-1616 (HandleEnemyDied), simplified order
+enemyWavePlayer.NotifyObjectLeft();                 // 1. pacing beat FIRST (a missed beat would hang the boss wait)
+if (!subscribedEnemies.Remove(enemy)) return;       // 2. CLAIM the kill — remove the subscription
+TotalScore += enemy.ScoreValue;                     // 3. pay it out: score, sound, explosion, drop</code></pre>
+<p><strong>The question:</strong> "Three bullets kill one enemy in the same physics step — why is the score paid once?"<br>
+<strong>Answer:</strong> because the kill is claimed before it is paid. <code>Remove</code> returns false for every later pass, so there is nothing left to pay.
+The pool's <code>queued</code> guard makes a duplicate <code>Return()</code> harmless too.</p>
+<p>Why this is needed at all: Unity can raise both physics adapters for one overlap, and several bullets can land in one step. Idempotence has to live at the owner of the payout.</p>
+
+<h2>4. Why the player is NOT a singleton</h2>
+<p>The ship is pooled like everything else: it is recycled, re-armed by <code>Init()</code>, and replaced between lives. A singleton would be a lie —
+there can briefly be more than one instance, and after game over there is none.</p>
+<pre><code>// PlayerController: static snapshots set from OnEnable / OnDisable
+public static PlayerController CurrentPlayer { get; private set; }
+public static Vector2 CurrentPosition { get; private set; }</code></pre>
+<p><strong>Say:</strong> <em>"The ship is pooled, so it cannot own run-wide state. OnEnable publishes the snapshot, OnDisable clears it. Anyone reading it gets the live ship or null."</em></p>
+
+<h2>5. Instance vs Current on singletons (the boot-order subtlety)</h2>
+<pre><code>// InputController.cs:62-68 comment — why wiring happens in OnEnable, not Start
+// boot reads InputController.Instance BEFORE this component's first lifecycle callback runs</code></pre>
+<ul>
+  <li><code>SingletonMono.Instance</code> creates the GameObject and adds the component — but a freshly added component's <code>Awake</code>/<code>Start</code> only run <strong>next frame</strong>.</li>
+  <li><code>ApplicationController</code> subscribes immediately, so InputController wires its actions in <code>OnEnable</code>/<code>OnDisable</code> (:68, :148).</li>
+  <li>Consumers use <code>Current</code> — the safe "already initialised" accessor.</li>
+</ul>
+<p><strong>Say:</strong> <em>"Unity does not run a component's Awake the instant you AddComponent. Boot needs the actions wired now, so I wire in OnEnable, which fires immediately on activation."</em></p>
+
+<h2>6. Scene independence — provable in 15 seconds</h2>
+<pre><code>// ApplicationController.cs:192 — before the scene loads, the hub exists
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+private static void OnInit() { ... }
+
+FallbackCamera      (:131)  creates a camera if the scene has none, at the authored ortho size and z
+EnsureEventSystem   (:708)  creates "Game EventSystem" if the scene has none — map.unity has none</code></pre>
+<p><strong>The demo moment:</strong> open <code>map.unity</code>, press Play, same game, no errors. Then say:
+<em>"Rule §2.5 says the game must start error-free from any scene. Nothing functional looks for an object that should be in the scene — it loads from data or creates what it needs."</em></p>
+
+<h2>7. Push-only HUD</h2>
+<pre><code>// Only ApplicationController writes HUD values; UiViewHud never polls
+hud.UpdateScore(score); hud.UpdateLives(lives); hud.UpdateWeapon(name); hud.UpdateLevel(level); hud.SetBossBarVisible(on);</code></pre>
+<p><strong>Why push instead of the HUD reading state:</strong> the view then has no dependency on game state and cannot drift out of sync or read a half-updated value.
+It also keeps §2.6 honest — no per-frame querying.</p>
+
+<h2>8. Recall practice</h2>
+<div class="quiz">
+
+<div class="q" data-answer="b">
+<p class="prompt">1. Why do lives and score live in ApplicationController rather than PlayerController?</p>
+<div class="opts">
+<button class="opt" data-id="a">Because the HUD prefab references only the hub</button>
+<button class="opt" data-id="b">Because the ship is pooled between lives</button>
+<button class="opt" data-id="c">Because statics cannot exist in game objects</button>
+<button class="opt" data-id="d">Because PlayerController lacks Update here</button>
+</div>
+<p class="why">Run-wide state cannot be owned by an object that is recycled and replaced between lives. §2.7 gives game state one owner.</p>
+</div>
+
+<div class="q" data-answer="d">
+<p class="prompt">2. Why are event handlers named methods instead of lambdas?</p>
+<div class="opts">
+<button class="opt" data-id="a">Because lambdas cannot capture instance state</button>
+<button class="opt" data-id="b">Because Unity serializes named delegates only</button>
+<button class="opt" data-id="c">Because events reject lambda allocations</button>
+<button class="opt" data-id="d">Because unsubscribing needs the same delegate</button>
+</div>
+<p class="why"><code>-=</code> removes an identical delegate reference. An unnamed lambda is impossible to remove, so subscriptions leak.</p>
+</div>
+
+<div class="q" data-answer="a">
+<p class="prompt">3. How is score paid exactly once when several bullets kill one enemy in one frame?</p>
+<div class="opts">
+<button class="opt" data-id="a">The subscription is removed before payout runs</button>
+<button class="opt" data-id="b">Damage clamps health so death fires only once</button>
+<button class="opt" data-id="c">A frame flag blocks later hits that same frame</button>
+<button class="opt" data-id="d">The pool refuses double returns of instances</button>
+</div>
+<p class="why">Claim-first: <code>subscribedEnemies.Remove(enemy)</code> fails for every later pass. (Damage guards and the pool guard also help, but the claim is what stops double scoring.)</p>
+</div>
+
+<div class="q" data-answer="c">
+<p class="prompt">4. Why is PlayerController deliberately not a singleton?</p>
+<div class="opts">
+<button class="opt" data-id="a">Singletons cannot inherit from SpaceObject</button>
+<button class="opt" data-id="b">Because enemies aim via the HUD instead</button>
+<button class="opt" data-id="c">The ship is pooled and replaced between lives</button>
+<button class="opt" data-id="d">Because only controllers may be singletons</button>
+</div>
+<p class="why">A singleton promises exactly one instance for the process lifetime. The ship is recycled, so it publishes static snapshots from OnEnable/OnDisable instead.</p>
+</div>
+
+<div class="q" data-answer="b">
+<p class="prompt">5. What runs before your scene when Play is pressed, and why does that matter?</p>
+<div class="opts">
+<button class="opt" data-id="a">The pool registers prefabs during asset importing</button>
+<button class="opt" data-id="b">A runtime method creates the hub before load</button>
+<button class="opt" data-id="c">The UI canvas instantiates on its own Awake only</button>
+<button class="opt" data-id="d">Input actions bind when the first key is pressed</button>
+</div>
+<p class="why"><code>[RuntimeInitializeOnLoadMethod(BeforeSceneLoad)]</code> creates the hub regardless of what the scene contains — that is rule §2.5.</p>
+</div>
+
+<div class="q" data-answer="d">
+<p class="prompt">6. Why does the HUD get values pushed to it instead of reading game state?</p>
+<div class="opts">
+<button class="opt" data-id="a">Because views cannot access any scripts at all</button>
+<button class="opt" data-id="b">Because pushes are cheaper than property reads</button>
+<button class="opt" data-id="c">Because the canvas updates only on events</button>
+<button class="opt" data-id="d">So views hold no dependency on game state</button>
+</div>
+<p class="why">A view that polls can drift out of sync, read half-updated values, and re-query every frame (§2.6). Push-only keeps it dumb and correct.</p>
+</div>
+
+<p class="score">Recall score: 0 / 0</p>
+</div>
+
+<h2>9. Your honest weakness here (say it first)</h2>
+<p><code>ApplicationController</code> is 1793 lines and about 120 of them are EventSystem ownership reconciliation (:528–798), with the keeper chosen by
+<code>gameObject.name == "EventSystem"</code>. It works, and it exists because Unity's EventSystem registers in statics from OnEnable/OnDisable — which is why
+<code>SetActive</code>, not <code>component.enabled</code>, is the ownership knob. Your line:
+<em>"This is the widest part of my hub; next project I would extract it into a helper class and keep only lifecycle calls here."</em></p>
+
+<h2>Primary source</h2>
+<p><a href="https://docs.unity3d.com/6000.5/Documentation/Manual/RuntimeInitializeOnLoadMethod.html">Unity — RuntimeInitializeOnLoadMethod</a> and
+<a href="https://refactoring.guru/design-patterns/observer">Refactoring Guru — Observer</a>.</p>
+
+<nav class="links">
+<strong>Related:</strong>
+<a href="./0001-wave-system-awaitable.html">Lesson 1 — Wave system &amp; Awaitable</a> ·
+<a href="./0002-pool-and-spaceobject.html">Lesson 2 — Pool &amp; SpaceObject</a> ·
+<a href="../reference/architecture-cheat-sheet.html">Architecture cheat sheet (print this)</a> ·
+<a href="../reference/glossary.html">Glossary</a><br>
+Ask your agent teacher anything unclear — it has the file:line audit of this project.
+</nav>
+
+</main>
+</body>
+</html>

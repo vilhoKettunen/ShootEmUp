@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary — terms the teacher may use in your review</title>
+<link rel="stylesheet" href="../assets/course.css">
+<style>
+  dl { margin: 0; }
+  dt { font-weight: 700; font-family: var(--sans); font-size: 1rem; margin-top: 1.3rem; }
+  dt .fi { color: var(--accent); font-weight: 400; font-style: italic; }
+  dd { margin: .25rem 0 0; font-size: .96rem; }
+  dd .here { display: block; margin-top: .3rem; font-family: var(--mono); font-size: .76rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<p class="kicker">Reference · glossary</p>
+<h1>Terms, in the words you will say them</h1>
+<p class="lede">Finnish term → English → what it means in <em>your</em> project. If a peer uses a word you cannot place, this is the list.</p>
+
+<dl>
+
+<dt>Abstraktio <span class="fi">(abstraction)</span></dt>
+<dd>Hiding how something works behind a small, meaningful interface. <code>pool.Get&lt;Bullet&gt;(prefab)</code> hides queues, instantiation and re-arming.</dd>
+<span class="here">ObjectPool.cs:227 · SpaceObject base contract</span>
+
+<dt>Kapselointi <span class="fi">(encapsulation)</span></dt>
+<dd>State is private; change happens through a named operation. <code>IsActive { get; protected set; }</code> — outsiders cannot flip it directly.</dd>
+<span class="here">SpaceObject.cs:36 · Weapon get-only props · [SerializeField] private UI fields</span>
+
+<dt>Periytyminen <span class="fi">(inheritance)</span></dt>
+<dd>A subclass reuses and extends a base class. <code>BossEnemy : Enemy</code>, justified by phases and three weapons.</dd>
+<span class="here">BossEnemy.cs · Enemy.cs virtual skeleton</span>
+
+<dt>Polymorfismi <span class="fi">(polymorphism)</span></dt>
+<dd>Same call, different behavior per type. The wave player spawns a <code>SpaceObject</code>; each enemy's <code>Move()</code> does its own thing.</dd>
+<span class="here">Enemy.cs:361 Move · EnemyZigzag.cs override</span>
+
+<dt>Virtuaalinen / override <span class="fi">(virtual / override)</span></dt>
+<dd><code>virtual</code> = "a subclass may replace this"; <code>override</code> = the replacement. Without <code>virtual</code>, overriding is a compile error.</dd>
+<span class="here">Enemy.cs:340/:361/:369 · SpaceObject.cs:91/:108/:119/:130</span>
+
+<dt>Template Method <span class="fi">(template-metodi)</span></dt>
+<dd>The base class owns the algorithm's skeleton and calls a hook the subclass fills. Unity adapter → guards → <code>virtual OnCollision</code>.</dd>
+<span class="here">SpaceObject.cs:145→130 · Enemy.cs:169 NotifyHealthChanged</span>
+
+<dt>Rajapinta <span class="fi">(interface)</span></dt>
+<dd>A capability contract with no state. <code>IDamageable</code>: anything that can take damage, regardless of what it is.</dd>
+<span class="here">IDamageable.cs · Bullet.cs:148</span>
+
+<dt>Tyyppitarkistus <span class="fi">(type check / is / as)</span></dt>
+<dd><code>other is IDamageable d</code> tests and binds in one step, verified at compile time. The replacement for tags (§2.3).</dd>
+<span class="here">Bullet.cs:148 · ApplicationController.cs:870</span>
+
+<dt>Geneerinen <span class="fi">(generic)</span></dt>
+<dd>One class working over many types with a constraint. <code>Get&lt;T&gt;(GameObject prefab) where T : SpaceObject</code>.</dd>
+<span class="here">ObjectPool.cs:227 · SingletonMono&lt;T&gt;</span>
+
+<dt>SOLID / vastuujakoa <span class="fi">(single responsibility)</span></dt>
+<dd>One reason to change per class. PlayerController moves; it does not play audio, read input or own score.</dd>
+<span class="here">AGENTS.md §2.7 · the controller table</span>
+
+<dt>Open / closed principle</dt>
+<dd>Open for extension, closed for modification. A new pooled type overrides <code>Init()</code>; ObjectPool is untouched.</dd>
+<span class="here">SpaceObject.cs:91 · ObjectPool.cs</span>
+
+<dt>Datalähtöinen ohjelmointi <span class="fi">(data-driven)</span></dt>
+<dd>Behavior comes from data, not code branches. One ScriptableObject per concern; adding content means adding an asset.</dd>
+<span class="here">SOPoolSpaceObjects · SOWeaponSpecs · SOMovementParameters · SOWaveSequence</span>
+
+<dt>ScriptableObject</dt>
+<dd>A Unity asset holding serialized data, shared by many objects. Not a component — no lifecycle.</dd>
+<span class="here">Assets/Scripts/ScriptableObjects/</span>
+
+<dt>Tapahtumapohjainen <span class="fi">(event-driven / Observer)</span></dt>
+<dd>Producer raises, consumers subscribe. Enemy raises <code>OnEnemyDied</code>; the hub decides score, sound, drop.</dd>
+<span class="here">Enemy.cs:159 · ObjectPool.cs:154 OnObjectReturned</span>
+
+<dt>Delegaatti <span class="fi">(delegate)</span></dt>
+<dd>A variable holding a method reference. <code>Action&lt;Enemy&gt;</code>. <code>?.Invoke()</code> calls it only if someone subscribed.</dd>
+<span class="here">InputController.cs:30-38</span>
+
+<dt>Event leak / unsubscribe symmetry</dt>
+<dd>Every <code>+=</code> needs a matching <code>-=</code> with the same delegate. Named handlers, not lambdas.</dd>
+<span class="here">ApplicationController.cs:843-859 · :1716-1742</span>
+
+<dt>Asynkroninen ohjelmointi <span class="fi">(async)</span></dt>
+<dd><code>Awaitable</code>: a frame-aligned wait that does not block the main thread. <code>await Awaitable.WaitForSecondsAsync(t, token)</code>.</dd>
+<span class="here">EnemyWavePlayer.cs:244 · Enemy.cs:285-298</span>
+
+<dt>CancellationToken</dt>
+<dd>An object you pass into every await so cancellation can abort a suspended wait. <code>Cancel()</code> alone cannot stop an await that has no token.</dd>
+<span class="here">WaveManager.cs:74-83 · AsyncRunner.cs:22</span>
+
+<dt>OperationCanceledException</dt>
+<dd>The normal way a cancelled async chain ends — caught and treated as an expected exit, not an error.</dd>
+<span class="here">WaveManager.cs:136 · AsyncRunner.cs:72</span>
+
+<dt>Koroutine <span class="fi">(coroutine)</span></dt>
+<dd>A Unity method yielding across frames. Needs a MonoBehaviour host — which is why logic classes use Awaitable instead (§2.4).</dd>
+<span class="here">AsyncRunner.cs:24 StartCoroutine</span>
+
+<dt>Object Pool <span class="fi">(suunnittelumalli)</span></dt>
+<dd>Reuse instances instead of creating and destroying them. Avoids GC spikes on hot paths like bullets.</dd>
+<span class="here">ObjectPool.cs · SOPoolSpaceObjects initial sizes</span>
+
+<dt>Singleton <span class="fi">(singletonMono)</span></dt>
+<dd>Exactly one instance, globally reachable. Used for hub/input/audio/AsyncRunner only — not for the pooled player.</dd>
+<span class="here">Helper/SingletonMono.cs · PlayerController.CurrentPlayer</span>
+
+<dt>Service locator</dt>
+<dd>An object reaching out to a global to get a dependency instead of receiving it. Honest weakness in your project: 14 classes fetch the pool via <code>CurrentSafe?.ObjectPool</code>.</dd>
+<span class="here">Bullet.cs:174 · Enemy.cs:213</span>
+
+<dt>Dependency injection (constructor)</dt>
+<dd>Dependencies handed in at construction. <code>new WaveManager(player, sequenceAsset, seed)</code>.</dd>
+<span class="here">WaveManager.cs:45 · EnemyWavePlayer.cs:66</span>
+
+<dt>Puhdas funktio <span class="fi">(pure function)</span></dt>
+<dd>Same input → same output, no side effects, no engine access. Movement patterns take a position and elapsed time, return a new position.</dd>
+<span class="here">MovementPatterns.cs:2 "Vector2 ONLY" · WaveGenerator.PickWeighted</span>
+
+<dt>Geneerinen satunnaistaminen / seed</dt>
+<dd>A seeded RNG replays the same sequence. This is what makes procedural waves reproducible, i.e. still "scripted".</dd>
+<span class="here">WaveManager.cs:49 · WaveGenerator.cs:36</span>
+
+<dt>Painotettu arvonta <span class="fi">(weighted random / loot table)</span></dt>
+<dd>Cumulative-sum pick: roll in <code>[0, totalWeight)</code>, add weights until you pass the roll.</dd>
+<span class="here">WaveGenerator.cs:91 PickWeighted</span>
+
+<dt>Idempotenssi <span class="fi">(idempotence)</span></dt>
+<dd>Doing it twice has the same effect as once. Claim the kill before paying it out, so score cannot be paid twice.</dd>
+<span class="here">ApplicationController.cs:1589 subscribedEnemies.Remove</span>
+
+<dt>Field shadowing</dt>
+<dd>A subclass declares a field with the same name as a private base field; C# allows it and now there are two, only one of which gets cleaned up.</dd>
+<span class="here">BossEnemy.cs:81 vs Enemy.cs:138 firingCts</span>
+
+<dt>Native memory / Object.Destroy</dt>
+<dd>Textures and meshes live outside the managed heap. The GC does not free them; <code>Object.Destroy</code> does.</dd>
+<span class="here">WaveGenerator.cs:43 new Texture2D</span>
+
+<dt>Trigger vs solid collider</dt>
+<dd>Triggers overlap without physics response and fire <code>OnTriggerEnter2D</code>; solid contacts fire <code>OnCollisionEnter2D</code>. Hence two adapters.</dd>
+<span class="here">SpaceObject.cs:145/:158</span>
+
+<dt>Domain reload (enter play mode options)</dt>
+<dd>Unity normally resets statics when Play starts. With domain reload off, serialized instances and statics survive — hence the reconciliation code.</dd>
+<span class="here">EditorSettings.asset:29-30 · ApplicationController.cs:271-300</span>
+
+<dt>RuntimeInitializeOnLoadMethod</dt>
+<dd>A method that runs at play start regardless of scene contents — the mechanism behind "boots from any scene" (§2.5).</dd>
+<span class="here">ApplicationController.cs:192</span>
+
+<dt>Prefabi / instantiointi</dt>
+<dd>A template asset; instances are created at runtime rather than hand-placed in a scene (§2.8).</dd>
+<span class="here">PoolSpaceObjects rows · UI prefab</span>
+
+<dt>Vertaisarviointi <span class="fi">(peer review)</span></dt>
+<dd>Classmates review your project. Expect them to ask about the deviation (procedural waves) and about anything on screen they can read.</dd>
+<span class="here">final_task.md · REVIEW-Q_AND_A.txt</span>
+
+</dl>
+
+<nav class="links">
+<a href="./architecture-cheat-sheet.html">Architecture cheat sheet</a> ·
+<a href="../lessons/0001-wave-system-awaitable.html">Lesson 1</a> ·
+<a href="../lessons/0002-pool-and-spaceobject.html">Lesson 2</a> ·
+<a href="../lessons/0003-events-and-state.html">Lesson 3</a>
+</nav>
+
+</main>
+</body>
+</html>

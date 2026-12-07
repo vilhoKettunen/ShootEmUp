@@ -1,0 +1,137 @@
+=========================================================================
+REMAINING WORK - prioritized punch-list
+Audit basis: whole-project check against AGENTS.md §2.1-§2.8 + final_task.md.
+Severity codes: B=blocker M=major m=minor. IDs match AUDIT-FINDINGS.txt.
+=========================================================================
+
+## PHASE A - BEFORE THE PRESENTATION (do these; ~45 min total)
+
+A1 [B/F3] PLAY-TEST END TO END. Nothing has been played since ~14 code-reading fix rounds.
+    FINAL-CHECKLIST.txt STEPS 2-8 are all unticked. In Main.unity press Play and walk:
+      menu -> difficulty (Easy/Normal/Hard) -> waves -> boss -> kill boss -> lap 2 faster ->
+      die -> respawn x3 -> Game Over -> back to menu. Then Esc pause/resume, bomb, each pickup type.
+    Also open map.unity and press Play once - that is your §2.5 demo moment and it must not error.
+    Tick each FINAL-CHECKLIST step as you observe it pass. If something breaks, write what and where
+    into this file so tomorrow's prep reflects reality.
+
+A2 [B/F1] MOVE THE AUDIO ASSETS INTO THE REAL Resources FOLDER (Unity has exactly ONE: Assets/Resources/).
+    Currently outside it: Assets/Scripts/AudioScripts/Resources/GameAudioMixer.mixer, AudioFxPlaylist.asset,
+    SoundtrackPlaylist.asset; Assets/Scripts/Resources/WaveSequence.asset.
+    Do the move IN UNITY (drag in the Project window) so GUIDs survive. This is a build-portability fix and a
+    defensible §2.5 talking point. If you run only inside the editor tomorrow it will not bite you, but say you know about it.
+
+A3 [B/F2] ADD MINIMUM AUDIO CONTENT - the spec requires sounds, music and VFX for shooting, destruction and pickup.
+    Reality: all 8 SoundtrackPlaylist clips are dangling references (no files) so there is NO music at all, and ONE wav
+    (Laser_Shoot_1) serves shoot + explosion + pickup + death via pitch changes.
+    Minimum tonight: 1 menu track + 1 battle track + 1 game-over track; 1 explosion clip; 1 pickup clip. Free SFX packs are fine.
+    If you cannot, say so honestly in the self-critique minute rather than letting the class discover silence.
+
+A4 [m/F23] CLEAR THE CONSOLE before presenting: Bullet.cs:150/:157 log every hit; per-spawn and per-wave logs flood it.
+    Either gate them behind a const bool DEBUG_COMBAT, or just clear the Console right before you start. A noisy console
+    during a live demo reads as sloppy even when the code is fine.
+
+A5 Open all 11 files listed in PRESENTATION-SCRIPT.txt pre-flight tab list and re-read each one once out loud.
+    Rule: no file goes on screen tonight that you have not walked line-by-line.
+
+## PHASE B - CODE FIXES APPLIED AND COMPILED (rehearse explaining them; verify in Unity tomorrow)
+
+VERIFIED 2026-12-07: all 53 project .cs files compiled with Unity's own Roslyn (csc.dll from 6000.5.10f1,
+netstandard 2.1 + UnityEngine + InputSystem/TMP/UI assemblies) -> exit 0, zero errors. Unity has NOT been
+opened, so the prefab edits still need one editor pass to confirm they import cleanly.
+
+B1 [M/F12] EnemyZigzag.GetAimDirection used Camera.main per shot; now uses the cached `mainCamera` from Enemy (§2.6).
+    Explain: "The base class already caches the camera for exactly this reason; a subclass re-Finding it reintroduces
+    the cost the base removed."
+
+B2 [M/F9] BossEnemy declared its own `firingCts`, shadowing Enemy's private field, so base StopFiring could not stop boss loops.
+    Now the token is owned by Enemy (private field + protected FiringTokenSource / EnsureFiringToken() / protected StopFiring()).
+    BossEnemy.StartFiring takes the base token for both of its loops; StopFiringLoops() delegates to base StopFiring().
+    Explain: "private fields are shadowed, not overridden - C# happily gives a subclass a second field of the same name,
+    and only one ever gets cancelled."
+
+B3 [M/F10] Generated wave textures were never destroyed (native memory leak in an endless game).
+    WaveManager.RunLapsAsync now Destroy()s each procedural wave texture after PlayWave + WaitForWaveClearAsync.
+    Explain: "`new Texture2D` is not managed memory - Object.Destroy releases it, not the GC. A plain-C# class that touches
+    UnityEngine.Object types still owns that lifetime."
+
+B4 [m/F24] bossLike() treated any enemy worth >=300 points as boss-like (Tank scores exactly 300). Now type-based only.
+    Explain: "A numeric threshold used as a type proxy is the same mistake as a tag - behavior should follow types."
+
+B5 [M/F7] UiMainMenuButton was dead code yet sat on all 10 menu buttons in four view prefabs; removed from code and prefabs.
+    Deleted Assets/Scripts/UI/UiMainMenuButton.cs (+ .meta); stripped the 10 MonoBehaviour blocks and their component refs
+    from UIView_MainMenu / PauseMenu / Difficulty / GameOver. Prefab fileID integrity re-checked: no dangling component or
+    m_GameObject references.
+    Explain: "Dead classes are not harmless - they carry the smell of the rule they violate (§2.1 unnecessary class, §2.3 tag-like marking)."
+
+B6 [M/F8] Public UI fields converted to [SerializeField] private (Unity still serializes them; prefab wiring survives).
+    Done: UiViewGameOver (ButtonMainMenu/ButtonQuit), UiViewMainMenu (ButtonNewGame/ButtonQuit),
+    UiViewPauseMenu (ButtonResume/ButtonNewGame/ButtonQuit), UiViewDifficulty (ButtonEasy/Normal/Hard/ButtonStart).
+    Also in UiView: HideChildObject -> [SerializeField] private; CloseWhenAnotherViewOpens -> private backing field +
+    read-only property (serialized name unchanged, so prefab data still binds); DefaultState -> protected field that
+    subclasses set BEFORE base.Awake() (it was being assigned AFTER base.Awake(), which made the serialized value dead).
+    Explain: "public is not the Unity way to expose a field - [SerializeField] gives Inspector wiring WITH encapsulation (§2.8)."
+
+STILL OPEN FROM F8 (deliberate, low risk): UiElement.Prefab (:10) and UiLayerRoot.LayerRoot (:22) are public fields on
+template classes; PoolEntry.prefab (:19) is public because the pool asset row needs it. Mention them as accepted template
+wiring rather than changing template code the night before.
+
+NOTE: if Unity reports an error on import in the morning, revert that one change with git and present the older version -
+never present code you cannot build.
+
+## PHASE C - AFTER THE PRESENTATION (the zip is due Sun Dec 13 00:00 - five days, no rush)
+
+C1 [M/F4] Enemy weapon variety: all six enemy prefabs point at ONE SOWeaponSpecs (Spread enemy.asset), and Vulture/Tank/Dropper
+    inherit the same Vector2.down aim. Spec explicitly requires different SHOOTING DIRECTION. Give Tank a slow aimed bullet,
+    Dropper a straight drop, Falcon its own asset. Cheapest: two new SOWeaponSpecs with different bulletPrefab + fireInterval.
+
+C2 [M/F5] Player weapons have identical numbers (fireInterval 0.15, baseDamage 15, same damage ladder for all five).
+    Differentiate fireInterval and baseDamage per weapon; keep the 1..5 ladder shape. Then fix the docs that claim a retune landed.
+
+C3 [m/F6] Effect prefabs stack Effect + SimpleSpriteAnimator on one GameObject - §2.2 says one custom script per interactive object.
+    Fold the animator into Effect, or state the reading you accept and remove the animator's public Inspector fields.
+
+C4 [m/F13] Spec says THREE weapon types; five exist and only three are hotkey-selectable (digit1-3). Plasma/Orbital are drop-only.
+    Either trim to three or add digit4/digit5 bindings. Also delete the stale `<Keyboard>/anyKey` WeaponSelect binding in
+    InputSystem_Actions.inputactions:573 and correct AGENTS.md §3, which claims it was already removed.
+
+C5 [m/F14] Name-string identity: UiViewDifficulty.cs:93-102 matches prefab names against a hardcoded menuOrder array;
+    ApplicationController.cs:472 adopts the player pool key by name. A typo silently removes an enemy from the weights with no error.
+    Compare by ColorID or add an explicit label field on PoolEntry.
+
+C6 [m/F15] 14 leaf classes reach the pool through SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool - a service locator.
+    Inject the pool reference at spawn (a SpaceObject field) and keep CurrentSafe as fallback only.
+
+C7 [m/F16] Delete dead members: Enemy.Fire() (:379, no callers), SpaceObject.Despawn() (:70, unused), weaponPickupColorID (:104).
+
+C8 [m/F17] Add a wave/lap readout to UIView_Hud (spec HUD list is satisfied, but "boss after 5-10 waves" is invisible to the player).
+
+C9 [m/F18] HandleShotFired ignores the AudioClip its event hands it and looks up "Laser_Shoot_1" by name (:1139-1152);
+    pitch table covers only 3 weapons. Route the clip through AudioController with an overload.
+
+C10 [m/F19] Cache once-per-object references that are still fetched on event paths: UI Canvas (:327/:659), sprite per effect/grace window
+    (:1450/:1688). §2.6 means once per object lifetime, not merely "not in Update".
+
+C11 [m/F20] Docs must obey §5: convert PROJECT-OVERVIEW.md, WEAPON-PICKUP-WALKTHROUGH.md, CodeReview_StudyGuide.md to .txt;
+    re-wrap lines over 158 chars (IMPLEMENTATION-GUIDE-tasks-4-5.txt:224, task-03 dev-actions:223, task-05 dev-actions:209,
+    task-01 dev-actions:182, task-04 code-changes:168); add task-06/task-07 folders or state why they do not exist.
+
+C12 [m/F21] Cleanliness for the PDF/zip: delete Assets/Scripts/documentation/homework/Kettunen_vilho_osio9teht - Copy.cs (+ .meta),
+    rename WeaponPickup_Orbitarl.prefab -> Orbital (in Unity, so GUIDs survive), rename or remove "EnemyBullet_Spread 1" and
+    "enemy bullet test.asset".
+
+C13 [m/F22] Extract the ~120 lines of EventSystem ownership reconciliation (:528-798) into Helper/EventSystemOwnership.cs.
+
+C14 [m/F25] PoolSpaceObjects.asset has hand-fabricated GUIDs (d0c0ffee...) and tightly clustered Color keys. Regenerate through Unity;
+    keep intended colors documented in one readable table.
+
+C15 [M/F11] Decide the domain-reload question: EditorSettings.asset has play-mode domain reload OFF (:29-30), which is why
+    ReconcilePoolKeys and SweepStaleHubsAndUi exist. Either re-enable reload and delete that compensation, or keep it and prepare a
+    one-slide explanation. This is the hardest thing to defend in a review - do not leave it silent.
+
+C16 Deliverables: zip Scripts folder as Kettunen_Vilho_osio9teht.zip (due Sun 13 Dec 00:00) and assemble the source PDF for Learnin.
+
+## EXPLICIT NON-WORK (do not touch before the review)
+
+- Visual polish / graphics. final_task.md says grading ignores graafinen ulkoasu ja viihdyttavyys.
+- New features (extra enemy types, more weapons, power-up variety). Adding code you cannot explain costs -0.5..-1.
+- Refactoring ApplicationController's structure. It is defensible as-is; a half-finished refactor the morning of a review is worse than the current file.

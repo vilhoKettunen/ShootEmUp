@@ -12,8 +12,8 @@ using TMPro;
 public class UiViewGameOver : UiView
 {
     [Header("Game Over Buttons")]
-    public Button ButtonMainMenu;
-    public Button ButtonQuit;
+    [SerializeField] private Button ButtonMainMenu;
+    [SerializeField] private Button ButtonQuit;
 
     [Header("Result Texts")]
     [SerializeField] private TextMeshProUGUI finalScoreText;
@@ -21,18 +21,20 @@ public class UiViewGameOver : UiView
 
     protected override void Awake()
     {
+        DefaultState = State.Hidden; // shown only via ApplicationController.GameOver() — set BEFORE base.Awake()
         base.Awake();
-        DefaultState = State.Hidden; // shown only via ApplicationController.GameOver()
 
         if (ButtonMainMenu != null) ButtonMainMenu.onClick.AddListener(HandleMainMenu);
         if (ButtonQuit != null) ButtonQuit.onClick.AddListener(HandleQuit);
     }
 
-    /// <summary>Push the session result when the controller shows this view.</summary>
-    public void ShowResult(long score, int lap)
+    /// <summary>Push the session result when the controller shows this view. The second value is the
+    /// number of waves the player fought in this run (ApplicationController counts wave starts, boss
+    /// included) — not WaveManager's lap counter, which StopWaves() zeroes during cleanup.</summary>
+    public void ShowResult(long score, int waves)
     {
         if (finalScoreText != null) finalScoreText.text = "Final score: " + score.ToString("D7");
-        if (lapText != null) lapText.text = "You survived to wave group " + lap;
+        if (lapText != null) lapText.text = "You survived " + waves + " wave" + (waves == 1 ? "" : "s");
     }
 
     /// <summary>Reset the session and return to the main menu.</summary>

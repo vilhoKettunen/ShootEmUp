@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture cheat sheet — Shoot 'em up code review 2026-12-08</title>
+<link rel="stylesheet" href="../assets/course.css">
+<style>
+  body { padding: 1.4rem; }
+  main { max-width: 1000px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; }
+  .card { border: 1px solid var(--rule); border-radius: 6px; padding: .9rem 1rem; background: #fffef9; break-inside: avoid; }
+  .card h3 { margin-top: 0; font-size: 1rem; }
+  .card ul { margin: .4rem 0 0; padding-left: 1.1rem; font-size: .88rem; }
+  .line { font-family: var(--mono); font-size: .74rem; color: var(--muted); }
+  .flow { background: var(--code-bg); border-left: 3px solid var(--accent); padding: .9rem 1.1rem; font-family: var(--mono); font-size: .78rem; line-height: 1.6; overflow-x: auto; }
+  .say { font-style: italic; color: var(--accent); font-size: .9rem; display: block; margin-top: .4rem; }
+  @media print { .card { border-color: #bbb; } body { padding: 0; } }
+</style>
+</head>
+<body>
+<main>
+
+<p class="kicker">Reference · print this, take it to class</p>
+<h1>Shoot 'em up — architecture on one page</h1>
+
+<div class="flow">BOOT (any scene)
+  [RuntimeInitializeOnLoadMethod BeforeSceneLoad] ApplicationController.OnInit   AC.cs:192
+    ├ SingletonMono creates hub GameObject
+    ├ LoadPrefabByGuid → UI prefab, PlayersShip prefab        AC.cs:78-95
+    ├ InitObjectPool: register 24 rows from PoolSpaceObjects  AC.cs:373-392
+    ├ new ObjectPool / EnemyWavePlayer / WaveManager(seed)    plain C#, injected
+    ├ FallbackCamera (:131) if scene has no camera
+    └ EnsureEventSystem (:708) if scene has none
+
+RUN A SESSION
+  UiViewMainMenu → ApplicationController.StartNewGame(settings)   AC.cs:909
+    ├ pool.ReturnAll() · Lives=3 Bombs=2 Score kept
+    ├ SpawnPlayerFromPoolAtBottomCenter → exactly one ship        AC.cs:1353-1440
+    └ waveManager.StartWaves(settings, bossColorID)               WM.cs:56
+         AsyncRunner.Instance.Run(RunLapsAsync(token), token)     AR.cs:22  ← the only MonoBehaviour seam
+
+  RunLapsAsync loop                                              WM.cs:89-134
+    for i in 0..WavesPerLap:                                     (5-10, spec)
+      WaveGenerator.GenerateWave(random, shiftedTypes, density)  WG.cs:36   → Texture2D grid
+      OnWaveStarted(lap, i+1)  → hub updates HUD + music         AC.cs:1112
+      EnemyWavePlayer.PlayWave(wave, token)                      EWP.cs:236
+        GetPixels32 · skip black · FindPrefabByColor · pool.Get  EWP.cs:246-301
+        await WaitForSeconds(RowInterval * IntervalScale, token)
+      await WaitForWaveClearAsync(token)   cap 45s               EWP.cs:116/:64
+    OnBossWaveStarted → PlayWave(bossTexture)                    WG.cs:79 fixed gold pixel
+    await WaitForBossFightClearAsync(token)  watchdog 30s        EWP.cs:180/:55
+    RampDifficulty: interval ×0.8 floor .25 · speed ×1.15 cap 2  WM.cs:184-190
+    CurrentLap++   → endless, harder
+
+COLLISION (one spine)
+  Unity OnTriggerEnter2D / OnCollisionEnter2D                    SO.cs:145/:158
+    guards: both IsActive · both IsAlive
+    → protected virtual OnCollision(SpaceObject other)           SO.cs:130
+      Bullet: other is IDamageable d && !(other is PlayerController)   B.cs:148
+      Enemy : reacts to player/bomb; Obstacle: not IDamageable on purpose
+
+DEATH & RECYCLE (one choke point)
+  TakeDamage → health 0 → Die() → OnEnemyDied
+    HandleEnemyDied: NotifyObjectLeft FIRST · Remove(subscription) CLAIM · then pay score/sound/drop  AC.cs:1575-1616
+  Off-screen recycle / pickup → ObjectPool.Return → ResetObject · SetActive(false) · Enqueue
+    OnObjectReturned → wakes wave-clear pacing                  OP.cs:154
+</div>
+
+<div class="grid">
+
+<div class="card">
+<h3>ApplicationController — game-state hub</h3>
+<ul>
+<li>Lives 3, cap 5 · Bombs 2, cap 5 · Score across lives</li>
+<li>+1 life per 10 000 points (milestone loop)</li>
+<li>Owns pool, wave pipeline, UI instance, all audio routing</li>
+<li>Bomb = screen-clear RULE, 250 dmg (boss survives one)</li>
+<li>Push-only HUD: UpdateScore / Lives / Bombs / Weapon / Level</li>
+</ul>
+<span class="line">AC.cs:27-36 · :117-126 · :1051-1091 · :1157-1166</span>
+<span class="say">"Game state has exactly one owner. The ship is pooled, so it cannot keep run-wide state."</span>
+</div>
+
+<div class="card">
+<h3>InputController — all input</h3>
+<ul>
+<li>Events out: OnMove, OnFireDown, OnBombPressed, OnWeaponSelect, OnPausePressed</li>
+<li>Wires actions in OnEnable/OnDisable (boot needs it before Start)</li>
+<li>SetGameplayInput(bool) enables only gameplay actions — menu stays clickable</li>
+<li>Action handles cached once (:51)</li>
+<li>digit1-3 → weapon index; anything else → -1</li>
+</ul>
+<span class="line">IC.cs:30-38 · :68 · :148 · :185 · :129-136</span>
+<span class="say">"PlayerController never reads a device. Swapping keyboard for gamepad touches one file."</span>
+</div>
+
+<div class="card">
+<h3>ObjectPool — plain C#</h3>
+<ul>
+<li>pools: prefab → Queue · objectPrefabs: instance → prefab · colorPrefabs: Color32 → prefab</li>
+<li>Get&lt;T&gt;: dequeue or grow, SetActive(true), Init()</li>
+<li>Return: HashSet guard, ResetObject(), SetActive(false), Enqueue</li>
+<li>EnumerateActive() snapshot · ReturnAll() · OnObjectReturned event</li>
+<li>Growth warning once per prefab past 64 instances</li>
+</ul>
+<span class="line">OP.cs:31-39 · :227 · :123-156 · :298</span>
+<span class="say">"Recycle, never Instantiate-and-Destroy. New pooled types need zero pool changes."</span>
+</div>
+
+<div class="card">
+<h3>SpaceObject — abstract base</h3>
+<ul>
+<li>IsActive ("in play") vs IsAlive ("not dead") — distinct states</li>
+<li>Pool hooks: Init() re-arms IsActive+IsAlive+renderers · ResetObject()</li>
+<li>virtual Die() · protected virtual OnCollision(other)</li>
+<li>Two physics adapters, one guard set, one hook</li>
+<li>Deliberately NOT here: health, damage, firing, movement</li>
+</ul>
+<span class="line">SO.cs:36-45 · :91 · :108 · :119 · :130 · :145/:158</span>
+<span class="say">"Damage is a capability, not a category — that is why IDamageable exists and health does not."</span>
+</div>
+
+<div class="card">
+<h3>Enemy → BossEnemy</h3>
+<ul>
+<li>Virtual skeleton: Move · GetAimDirection · Shoot · TakeDamage · Die · Init · ResetObject</li>
+<li>Events: OnEnemyDied(Enemy) · OnHealthChanged(cur,max) + protected NotifyHealthChanged</li>
+<li>Roster: Vulture 30/100 · Falcon 60/150 · Zigzag 25/200 · Dropper 40/250 (GuaranteesDrop) · Tank 120/300</li>
+<li>BossEnemy 800/2000: patrol band, phase two at threshold, volley/aimed/radial weapons</li>
+<li>SpeedScale set per lap by the hub on each spawn</li>
+</ul>
+<span class="line">E.cs:361 · :369 · :340 · :184 · :159-171 · BE.cs:211/:223/:241/:262</span>
+<span class="say">"The boss justifies extending Enemy: phases and three weapons are not expressible as data on the base."</span>
+</div>
+
+<div class="card">
+<h3>Wave pipeline — plain C#</h3>
+<ul>
+<li><b>WaveGenerator</b>: 12×rows RGBA32 · black=empty · seeded Random · cumulative-sum weighted pick</li>
+<li><b>EnemyWavePlayer</b>: reads pixels bottom-to-top, resolves ColorID → prefab → pool.Get</li>
+<li><b>WaveManager</b>: lap loop, boss after WavesPerLap, ramp, events out</li>
+<li><b>WaveDifficultySettings</b>: Easy/Normal/Hard = density + waves-per-lap numbers</li>
+<li><b>SOWaveSequence</b>: empty ⇒ procedural; authored waves override</li>
+</ul>
+<span class="line">WG.cs:36/:79/:91 · EWP.cs:236-335 · WM.cs:89-190</span>
+<span class="say">"Same settings + same seed = byte-identical texture. That is what makes generated waves scripted."</span>
+</div>
+
+<div class="card">
+<h3>AsyncRunner — the single seam</h3>
+<ul>
+<li>SingletonMono MonoBehaviour; Run(Awaitable, CancellationToken)</li>
+<li>Needed because Unity 6000.5 has Awaitable but NOT .Coroutine() (separate assembly)</li>
+<li>DrainCapSeconds 5 s → logs if a task ignores cancellation</li>
+<li>OperationCanceledException = expected exit, not an error</li>
+<li>Never touches Time.timeScale — pause is the hub's business (§2.7)</li>
+</ul>
+<span class="line">AR.cs:16-25 · :42 · :62 · :72</span>
+<span class="say">"Plain classes return Awaitables; one MonoBehaviour launches them. That keeps logic testable."</span>
+</div>
+
+<div class="card">
+<h3>Weapon — immutable plain C#</h3>
+<ul>
+<li>Get-only props · IncreaseLevel/ResetLevel return a NEW Weapon</li>
+<li>CurrentDamage from SOWeaponSpecs.GetDamageForLevel(level), clamped 1..5</li>
+<li>PlayerController holds the global currentLevel</li>
+<li>Collect: same specs → level+1 · different specs → swap weapon, KEEP level</li>
+<li>Rebirth resets type and power on death (spec)</li>
+</ul>
+<span class="line">Weapon.cs:17-70 · PC.cs:293-303 · :443-457 · :424-429</span>
+<span class="say">"A weapon is a value, so it can never be half-updated mid-frame. Level is a player rule, not a weapon rule."</span>
+</div>
+
+<div class="card">
+<h3>UI — view stack</h3>
+<ul>
+<li>UiView base: DefaultState / HideChildObject / CloseWhenAnotherViewOpens</li>
+<li>Views: MainMenu · Difficulty · HUD · PauseMenu · GameOver</li>
+<li>UIController instantiated from the UI prefab at boot (§2.5)</li>
+<li>Push-only: hub calls Update*; views never poll state</li>
+<li>Input gated: SetGameplayInput(false) while a menu is up</li>
+</ul>
+<span class="line">UiView.cs · Views/*.cs · AC.cs:310-314 · IC.cs:185</span>
+<span class="say">"A view that reads state can drift out of sync. Push-only keeps views dumb and correct."</span>
+</div>
+
+<div class="card">
+<h3>Course rules → where they are satisfied</h3>
+<ul>
+<li><b>§2.1</b> five controller names intact, no leakage (provable by grep)</li>
+<li><b>§2.2</b> one script per interactive object (⚠ effect prefabs stack 2 — admit it)</li>
+<li><b>§2.3</b> TagManager tags: [] · zero CompareTag · is/as/IDamageable</li>
+<li><b>§2.4</b> pool/wave/movement/easing plain C# · AsyncRunner the only host</li>
+<li><b>§2.5</b> boots any scene · fallback camera + EventSystem · map.unity works</li>
+<li><b>§2.6</b> six Update() methods, all arithmetic on cached refs (⚠ event-path fetches remain)</li>
+<li><b>§2.7</b> one responsibility per class · events + symmetric +=/-=</li>
+<li><b>§2.8</b> prefabs instantiated at runtime · one SO per concern</li>
+</ul>
+<span class="say">Name the rule number out loud for each example. It makes the justification concrete.</span>
+</div>
+
+<div class="card">
+<h3>Template vs your work (required to state once)</h3>
+<ul>
+<li><b>Course template:</b> ApplicationController/UIController/AudioController skeletons, SingletonMono, UiView system, SimpleSpriteAnimator, CameraHelper, EassingFunctions, InputSystem_Actions, MusicPlayList</li>
+<li><b>Mine:</b> SpaceObject hierarchy · Bullet/Enemy/Collectable/Effect · ObjectPool incl. ColorID routing · MovementPatterns · Weapon + SO assets · the whole wave pipeline · enemy roster · BossEnemy · bombs/lives/score/HUD wiring · InputController event wiring</li>
+</ul>
+<span class="say">Say this during the architecture minute. final_task.md requires it explicitly.</span>
+</div>
+
+</div>
+
+<h2>Four sentences to memorize</h2>
+<ol>
+<li>"Plain C# for logic, MonoBehaviour only where Unity is required — AsyncRunner is the single seam."</li>
+<li>"No tags: identity by type, capability by interface, checked at compile time."</li>
+<li>"The pool keys by prefab instance and reverse-maps instance to prefab, so Return needs no lookup."</li>
+<li>"Same settings plus same seed gives an identical wave — that is what makes generated waves scripted."</li>
+</ol>
+
+<nav class="links">
+<a href="../lessons/0001-wave-system-awaitable.html">Lesson 1</a> ·
+<a href="../lessons/0002-pool-and-spaceobject.html">Lesson 2</a> ·
+<a href="../lessons/0003-events-and-state.html">Lesson 3</a> ·
+<a href="./glossary.html">Glossary</a><br>
+Repo docs: <code>Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/</code>
+</nav>
+
+</main>
+</body>
+</html>

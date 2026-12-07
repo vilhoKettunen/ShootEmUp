@@ -1,0 +1,119 @@
+=========================================================================
+5-MINUTE PRESENTATION SCRIPT — rehearse with a timer, twice
+Live demo + code in the editor. Open ALL listed files BEFORE you start talking.
+Structure matches final_task.md: 30s game / 1min architecture / 1min OOP+quality /
+2min independent solutions / 30s self-critique.
+=========================================================================
+
+## PRE-FLIGHT (5 minutes before your name is called)
+
+[ ] Unity open, Main.unity loaded, build already run once so Play is fast.
+[ ] These tabs open in the code editor, in THIS order:
+      WaveGenerator.cs  EnemyWavePlayer.cs  WaveManager.cs  AsyncRunner.cs
+      ObjectPool.cs     SpaceObject.cs      Enemy.cs        BossEnemy.cs
+      ApplicationController.cs  InputController.cs  Weapon.cs
+[ ] Console cleared (Debug.Log spam is loud - see REMAINING-WORK.txt W-6).
+[ ] Know where these are without looking: New Game button, difficulty slider, Esc pause, bomb key.
+
+## THE SCRIPT
+
+### 0:00 - 0:30   GAME INTRO (say almost nothing while it plays)
+Press New Game -> Easy. Let two waves fly in and one enemy explode. One sentence only:
+  "2D shoot 'em up. Scripted waves, boss after N waves where N is chosen 5-10 in the menu,
+   then endless laps that get harder. Three lives, max five."
+Do NOT narrate gameplay. Stop talking, let it move.
+
+### 0:30 - 1:30   ARCHITECTURE (the map, spoken while pointing at ApplicationController.cs)
+Say the four layers, top to bottom, and name who owns what:
+  "ApplicationController is the game-state hub: lives, bombs, score, pause, game over. It owns the pool,
+   the wave pipeline and all audio routing."
+  "InputController owns ALL input. PlayerController subscribes to its events - it never reads a device."
+  "UIController + UiView subclasses own views; only the hub writes HUD values - push-only."
+  "AudioController plays sounds and music; nothing else touches AudioClip."
+  "Below that, a plain-C# logic layer: ObjectPool, Weapon, MovementPatterns, WaveGenerator,
+   EnemyWavePlayer, WaveManager. No MonoBehaviour, so it is testable and portable (§2.4)."
+KEY SENTENCE (say it exactly): "Logic classes are plain C# - no MonoBehaviour unless needed - so the rules
+  can be unit-tested without a scene."
+Then one proof line: "It boots from ANY scene: RuntimeInitializeOnLoadMethod creates the hub,
+  and if the scene has no camera or EventSystem it makes its own. Open map.unity and press Play - same game."
+
+### 1:30 - 2:30   OOP + CODE QUALITY (two examples, do not try for three)
+Example A - SpaceObject.cs, the collision spine:
+  Show OnTriggerEnter2D (:145) and OnCollisionEnter2D (:158): identical guards -> virtual OnCollision (:130).
+  "Unity reports a trigger or a physical contact depending on collider setup. Both adapters run the same
+   guards and hand over to one protected virtual hook, so each subclass decides what a collision means FOR ITSELF."
+Example B - Bullet.cs:148 `other is IDamageable d && !(other is PlayerController)`:
+  "No tags anywhere in this project - TagManager has an empty tag list. Damage is a CAPABILITY expressed as an
+   interface, not a category. A tag is a runtime string; `is` is checked at compile time and survives renames."
+Optional if time remains: Enemy.cs:169 NotifyHealthChanged() - "C# forbids invoking another type's event, so the
+  base class exposes a protected raise hook; BossEnemy calls it to drive the HUD boss bar. That is the template method."
+
+### 2:30 - 4:30   INDEPENDENT SOLUTIONS (this is 40% of the grade - protect this minute)
+
+#### MAIN STORY: procedural wave system (90 seconds)
+Open WaveGenerator.cs. Walk it in this order:
+  1. "The teacher's task-8 pipeline reads a texture: RGB = pool ColorID, black = empty cell, rows bottom-to-top."
+     -> EnemyWavePlayer.cs:246 `GetPixels32()`, :291 skips black, :293 FindPrefabByColor, :301 pool.Get.
+  2. "I kept his pixel contract exactly, but I GENERATE the texture instead of painting it in an editor."
+     -> WaveGenerator.cs:43 new Texture2D(12, rows); :55 random column; :66 PickWeighted cumulative-sum pick.
+  3. "It stays plain C#: the file needs only Color32 and System.Random - no GameObjects, no scene, no Time."
+  4. DEFEND THE DEVIATION (this is the question you will be asked):
+     "His own task text suggests wave data without the editor, so this is inside the rules. And it makes the
+      difficulty menu real: Easy/Normal/Hard are just density and waves-per-lap numbers."
+  5. "How is it still 'scripted'? The seed. WaveManager.cs:49 new Random(seed) - same settings + same seed
+      gives a byte-identical texture, so a run is reproducible like an authored level."
+  6. ASYNCHRONOUS PART (your weakest area - rehearse this until automatic):
+     "Each row awaits Awaitable.WaitForSecondsAsync(rowInterval * IntervalScale, token).
+      WaveManager loops laps; after WavesPerLap waves it plays the boss wave, then ramps:
+      row interval x0.8 floored at 0.25s (:188), enemy speed x1.15 capped at 2x (:189)."
+     "Why Awaitable and not a coroutine? A coroutine requires a MonoBehaviour, and the course rule says inherit
+      MonoBehaviour only when necessary. Unity 6000.5 exposes Awaitable but NOT the .Coroutine() launcher - it is
+      in a separate assembly - so AsyncRunner, one singleton MonoBehaviour, hosts every plain-C# loop."
+     "Why a CancellationToken? StopWaves() must abort the whole nested chain; Cancel() alone cannot stop an
+      await that is already suspended. Every await takes the token, and OperationCanceledException is the
+      NORMAL way these loops end - AsyncRunner catches it as an expected exit (:72)."
+
+#### SECOND STORY: BossEnemy (30 seconds)
+Open BossEnemy.cs next to Enemy.cs. List the overrides out loud:
+  Awake, Init (:95), ResetObject (:160), Move, GetAimDirection (:211), TakeDamage (:223), StartFiring (:241), Shoot (:262).
+  "The spec says the boss must justify extending Enemy. It does: patrol band inside the view instead of a fixed
+   descent, three weapons switching by phase (volley / aimed / radial), and a damage threshold that flips to
+   phase two - none of that is expressible as data on the base class."
+  "And §2.2: one script per interactive object, so behavior grows by inheritance, not by stacking components."
+
+#### IF ASKED ABOUT THE POOL (30 seconds, have ObjectPool.cs open)
+  "Two dictionaries: prefab -> Queue<SpaceObject>, and instance -> prefab. The second one is what lets Return()
+   find the right queue from any object without a tag or a name. Get dequeues, or instantiates if empty;
+   Init() re-arms state. Return calls ResetObject(), deactivates, enqueues - behind a HashSet guard (:140) so an
+   instance already queued cannot be handed out twice."
+  "Why hooks instead of the pool knowing fields? Init/ResetObject are virtual on SpaceObject, so a new poolable
+   type needs ZERO changes in the pool - that is the open/closed principle."
+
+### 4:30 - 5:00   CRITICAL SELF-ASSESSMENT (be honest, this is graded)
+Strengths (pick two): "Recycling everywhere instead of Instantiate/Destroy, and everything data-driven from one
+  ScriptableObject per concern. Event decoupling with symmetric += / -= on every exit path."
+Development targets - SAY THESE YOURSELF BEFORE SOMEONE ELSE DOES (each is a real finding, see AUDIT-FINDINGS.txt):
+  1. "All enemy prefabs point at ONE weapon asset, so shooting direction barely differs between types. I would give
+     Tank an aimed shot and Dropper a straight drop." (F4)
+  2. "My five player weapon assets have identical numbers - only the bullet sprite differs. The level ladder works,
+     but switching weapons is cosmetic today." (F5)
+  3. "Generated wave textures are never destroyed; plain-C# code still owns native object lifetime, so I would
+     Destroy the previous texture once its pixels are read." (F10)
+  4. "Runtime assets sit in a folder named Resources under Prefabs, which only the editor can resolve by GUID -
+     in a build they would not load. That is my next fix." (F1)
+Closing sentence: "Simple and working beat clever here; the parts I would change are ones I can name."
+
+## WHAT TO SAY ONCE ABOUT TEMPLATE vs OWN WORK (final_task.md requires it explicitly)
+
+Template (course): ApplicationController / UIController / AudioController skeletons, SingletonMono, UiView system,
+  SimpleSpriteAnimator, CameraHelper, EassingFunctions, InputSystem_Actions, MusicPlayList.
+Mine: SpaceObject hierarchy + Bullet/Enemy/Collectable/Effect, ObjectPool incl. ColorID routing, MovementPatterns,
+  Weapon + SO assets, the whole wave pipeline (EnemyWave / WaveGenerator / EnemyWavePlayer / WaveManager /
+  difficulty presets + view), enemy roster, BossEnemy, bombs/lives/score/HUD wiring, InputController event wiring.
+
+## REHEARSAL RULES
+
+- Over 5 minutes? Cut the OOP minute to ONE example. Never cut the wave-system minute.
+- If a demo moment stalls, keep talking from the code - never sit silent in front of gameplay.
+- Have a friend fire these three cold: "why a texture?", "why not coroutines?", "how is random still scripted?"
+- Every claim must be followed by a line number you can point at. No line number = do not make the claim.

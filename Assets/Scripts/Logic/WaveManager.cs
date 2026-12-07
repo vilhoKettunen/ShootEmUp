@@ -117,6 +117,17 @@ public class WaveManager
                         OnWaveStarted?.Invoke(lap, i + 1);
                         await player.PlayWave(wave, token);
                         await player.WaitForWaveClearAsync(token); // same rule (§2.7)
+
+                        // The grid is native memory: once its pixels have been read the
+                        // texture has no further use, and the GC does NOT release a
+                        // Texture2D — Object.Destroy does. Without this an endless game
+                        // leaks one texture per wave forever (plain C# still owns Unity
+                        // object lifetimes when it creates UnityEngine.Object instances).
+                        if (wave.WaveTexture != null)
+                        {
+                            UnityEngine.Object.Destroy(wave.WaveTexture);
+                            wave.WaveTexture = null;
+                        }
                     }
                 }
 

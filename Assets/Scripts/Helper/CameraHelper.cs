@@ -106,23 +106,43 @@ public static class CameraHelper
     /// instead of ~1.4 — a real multi-row formation — while still travelling downward past the
     /// player. Pure arithmetic on cached camera values: no Find, no GetComponent (§2.6), and it
     /// is called once per spawn event, never per frame.
+    ///
+    /// FIXED 2026-12-07 round 14: that spread put rows 1..N INSIDE the view, so a multi-row wave
+    /// materialized in full mid-screen instead of flying in from above — and because later waves
+    /// spawned at the same fixed lines, the whole spawn area looked like it was sliding down. The
+    /// band is now measured upward from the top edge instead of downward into the view: row 0 sits
+    /// one sprite-height above the edge (a natural entry), and each later row sits a further
+    /// RowSpacing ABOVE that, so every enemy enters off-screen and the formation arrives as a
+    /// column that scrolls in. Row spacing scales with orthographicSize so it stays proportional
+    /// at any camera size.
+    ///
+    /// FIXED 2026-12-07 round 14b: rows are numbered from the texture's BOTTOM (wave pixels are
+    /// row-major from bottom-left) while this band grows UPWARD, so the mapping is inverted. With the
+    /// old order a row spawned one spacing higher per texture row — on a 6-row wave the LAST spawned row
+    /// sat ~34 world units above the edge and took ~14s to reach the view at Dropper speed, which is
+    /// what looked like "the whole spawning area keeps moving downwards / enemies spawn in a pile that
+    /// goes down". Rows are now stacked by SPAWN TIME instead of texture index: row 0 enters immediately
+    /// just above the edge, and each later row lands one spacing higher — exactly the gap it will cover
+    /// during its own RowInterval — so every row reaches the top edge about one interval after the row
+    /// before it and the formation streams in as a column instead of waiting in a high queue.
     /// </summary>
     public static float GetSpawnRowY(Camera cam, SpriteRenderer sr, int row, int totalRows)
     {
-        if (cam == null || totalRows <= 1 || row <= 0)
+        if (cam == null) return 15f;
+
+        float entryAbove = sr != null ? Mathf.Max(0.5f, sr.bounds.size.y * 0.75f) : 0.5f;
+
+        if (totalRows <= 1 || row <= 0)
         {
             // Classic entry: fully above the top edge so the object flies in naturally.
-            float pushAbove = sr != null ? Mathf.Max(0.5f, sr.bounds.size.y * 0.75f) : 0.5f;
-            return GetWorldTopY(cam) + pushAbove;
+            return GetWorldTopY(cam) + entryAbove;
         }
 
-        // Full span from just above the top edge down to the camera's vertical centre, divided
-        // by (totalRows - 1) so the last row lands exactly on the mid line. orthographicSize is
-        // half the view height, so this scales with any camera size automatically.
-        float top = GetWorldTopY(cam);
-        float entryAbove = sr != null ? Mathf.Max(0.5f, sr.bounds.size.y * 0.75f) : 0.5f;
-        float span = cam.orthographicSize + entryAbove;
-        return top + entryAbove - (row / (float)(totalRows - 1)) * span;
+        // Upward band by spawn time: a row spawned later waits one spacing higher, so it reaches the
+        // top edge about one RowInterval after the previous row instead of queueing far above the view.
+        // totalRows is intentionally unused beyond the single-row case (§2.6 arithmetic on cached values).
+        float rowSpacing = Mathf.Max(1.5f, cam.orthographicSize * 0.45f);
+        return GetWorldTopY(cam) + entryAbove + rowSpacing;
     }
 
     /// <summary>

@@ -1,0 +1,145 @@
+/* Shoot 'em up — Code Review Prep course stylesheet. Tufte-ish: quiet, readable, print-friendly. */
+:root {
+  --ink: #1a1a1a;
+  --paper: #fdfdf8;
+  --accent: #b45309;
+  --rule: #d9d5c8;
+  --code-bg: #f2f1e8;
+  --good: #166534;
+  --bad: #b91c1c;
+  --muted: #6b6a60;
+  --serif: Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+  --sans: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --mono: 'JetBrains Mono', Consolas, 'SF Mono', monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 18px;
+  line-height: 1.62;
+  margin: 0;
+  padding: 3rem 1.5rem 6rem;
+}
+
+main { max-width: 780px; margin: 0 auto; }
+
+h1 {
+  font-size: 2.3rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  margin: 0 0 .4rem;
+  line-height: 1.15;
+}
+h2 { font-size: 1.45rem; font-weight: 400; margin: 2.6rem 0 .7rem; border-bottom: 1px solid var(--rule); padding-bottom: .35rem; }
+h3 { font-size: 1.15rem; font-weight: 600; margin: 1.8rem 0 .4rem; font-family: var(--sans); }
+
+.kicker {
+  font-family: var(--sans);
+  font-size: .72rem;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: .6rem;
+}
+.lede { font-size: 1.12rem; color: var(--muted); font-style: italic; margin-bottom: 2rem; }
+
+code, .mono { font-family: var(--mono); font-size: .86em; }
+pre {
+  background: var(--code-bg);
+  border-left: 3px solid var(--accent);
+  padding: .9rem 1.1rem;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: .82rem;
+  line-height: 1.5;
+  margin: 1rem 0;
+}
+pre code { background: none; font-size: inherit; }
+
+.file {
+  font-family: var(--mono);
+  font-size: .74rem;
+  color: var(--muted);
+  letter-spacing: .02em;
+}
+
+blockquote {
+  margin: 1.2rem 0;
+  padding: .6rem 1rem;
+  background: #fbf7ec;
+  border-left: 3px solid var(--rule);
+  font-style: italic;
+}
+
+table { width: 100%; border-collapse: collapse; margin: 1.2rem 0; font-size: .95rem; }
+th, td { text-align: left; padding: .5rem .7rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-family: var(--sans); font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+.rule-tag {
+  display: inline-block;
+  font-family: var(--sans);
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+  border-radius: 3px;
+  padding: .05rem .4rem;
+}
+
+/* Recall quiz */
+.quiz { margin: 1.6rem 0; }
+.q {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 1rem 1.2rem;
+  margin-bottom: 1rem;
+  background: #fffef9;
+}
+.q p.prompt { margin: 0 0 .8rem; font-weight: 600; }
+.q .opts { display: flex; flex-direction: column; gap: .45rem; }
+.q button.opt {
+  font-family: var(--sans);
+  font-size: .92rem;
+  text-align: left;
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: .55rem .8rem;
+  cursor: pointer;
+  color: var(--ink);
+  transition: background .12s, border-color .12s;
+}
+.q button.opt:hover { border-color: var(--accent); }
+.q button.opt.chosen-bad { background: #fee2e2; border-color: var(--bad); }
+.q button.opt.chosen-good { background: #dcfce7; border-color: var(--good); }
+.q .why {
+  display: none;
+  margin-top: .8rem;
+  padding-top: .7rem;
+  border-top: 1px dashed var(--rule);
+  font-size: .92rem;
+  color: var(--muted);
+}
+.q.answered .why { display: block; }
+.score { font-family: var(--sans); font-weight: 700; margin-top: .6rem; }
+
+/* Timed script */
+.beat { border-left: 3px solid var(--accent); padding: .5rem 0 .5rem 1rem; margin: 1.1rem 0; }
+.beat .t { font-family: var(--mono); font-size: .8rem; color: var(--accent); font-weight: 700; }
+
+a { color: var(--accent); }
+nav.links { margin-top: 3rem; padding-top: 1.2rem; border-top: 1px solid var(--rule); font-family: var(--sans); font-size: .9rem; }
+
+.note { background: #fff8e6; border: 1px solid #f0d9a0; border-radius: 5px; padding: .8rem 1rem; margin: 1.2rem 0; font-size: .95rem; }
+.warn { background: #fef2f2; border: 1px solid #fca5a5; border-radius: 5px; padding: .8rem 1rem; margin: 1.2rem 0; font-size: .95rem; }
+
+@media print {
+  body { padding: 0; font-size: 12pt; }
+  .q button.opt { border-color: #bbb; }
+}

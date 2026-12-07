@@ -137,6 +137,33 @@ public class Enemy : SpaceObject, IDamageable
 
     private CancellationTokenSource firingCts;
 
+    /// <summary>Read access to the firing token for subclasses (BossEnemy's loops use its
+    /// Token). C# lets a subclass declare a second private field of the same name —
+    /// field shadowing — and then StopFiring() below could only cancel the base one, so
+    /// the boss's loops would keep firing on a deactivated pooled instance. One owner,
+    /// one cleanup (§2.7).</summary>
+    protected CancellationTokenSource FiringTokenSource => firingCts;
+
+    /// <summary>Create the firing token if not firing yet; returns null when it failed.</summary>
+    protected CancellationTokenSource EnsureFiringToken()
+    {
+        if (firingCts != null) return null; // already firing
+        firingCts = new CancellationTokenSource();
+        return firingCts;
+    }
+
+    /// <summary>Cancel + dispose the token. Protected so BossEnemy's StopFiringLoops()
+    /// stops the base loop too — one owner, one cleanup (§2.7).</summary>
+    protected void StopFiring()
+    {
+        if (firingCts != null)
+        {
+            firingCts.Cancel();
+            firingCts.Dispose();
+            firingCts = null;
+        }
+    }
+
     /// <summary>Current health. Read-only from outside — only this enemy changes it.</summary>
     public virtual int Health => health;
 
@@ -284,28 +311,19 @@ public class Enemy : SpaceObject, IDamageable
     /// </summary>
     public virtual void StartFiring()
     {
-        if (firingCts != null) return; // already firing
         if (weapon == null || weapon.BulletPrefab == null)
         {
             Debug.LogWarning("[Enemy] '" + name + "' has no weapon assigned — it will not fire.");
             return;
         }
 
-        firingCts = new CancellationTokenSource();
+        // EnsureFiringToken returns null when a token already exists: "already firing".
+        CancellationTokenSource cts = EnsureFiringToken();
+        if (cts == null) return;
+
         // .Coroutine() does not exist in this Unity version (separate assembly); the
         // shared AsyncRunner MonoBehaviour starts our plain-C# loop (§2.4/§2.5).
-        AsyncRunner.Current?.Run(FireLoopAsync(firingCts.Token), firingCts.Token);
-    }
-
-    /// <summary>Stops the firing loop and clears the token source.</summary>
-    private void StopFiring()
-    {
-        if (firingCts != null)
-        {
-            firingCts.Cancel();
-            firingCts.Dispose();
-            firingCts = null;
-        }
+        AsyncRunner.Current?.Run(FireLoopAsync(cts.Token), cts.Token);
     }
 
     /// <summary>

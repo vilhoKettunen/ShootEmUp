@@ -13,14 +13,14 @@ using UnityEngine.UI;
 public class UiViewPauseMenu : UiView
 {
     [Header("Pause Menu Buttons")]
-    public Button ButtonResume;
-    public Button ButtonNewGame;
-    public Button ButtonQuit;
+    [SerializeField] private Button ButtonResume;
+    [SerializeField] private Button ButtonNewGame;
+    [SerializeField] private Button ButtonQuit;
 
     protected override void Awake()
     {
+        DefaultState = State.Hidden; // shown only via ApplicationController.TogglePause() — set BEFORE base.Awake()
         base.Awake();
-        DefaultState = State.Hidden; // shown only via ApplicationController.TogglePause()
 
         if (ButtonResume != null) ButtonResume.onClick.AddListener(HandleResume);
         if (ButtonNewGame != null) ButtonNewGame.onClick.AddListener(HandleNewGame);

@@ -1,0 +1,73 @@
+=========================================================================
+CODE REVIEW 2026-12-08 — WHAT TO PREPARE (master report)
+Generated 2026-12-07 night by an audit of the whole project against:
+  - AGENTS.md §2.1-§2.8 (strict course rules)
+  - Assets/Scripts/documentation/raw_documentation_from_school_site/final_task.md (the exam spec)
+READ THIS FIRST. It is the index; the other files in this folder expand each part.
+=========================================================================
+
+## WHERE EVERYTHING IS (for you, and for any AI continuing this work)
+
+Presentation prep material (this folder):
+  Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/
+    START-HERE.txt                       <- read first, 60 seconds
+    PRESENTATION-SCRIPT.txt              <- the 5-minute timed script + exact file order
+    REVIEW-Q_AND_A.txt                   <- 24 questions with strong answers
+    REMAINING-WORK.txt                   <- punch-list: tonight / tomorrow morning / after
+    AUDIT-FINDINGS.txt                   <- full findings list F1..F33 with file:line evidence
+
+Interactive lessons (open in a browser). NOTE: this folder is OUTSIDE the git repo, so it is NOT pushed;
+a mirrored copy lives inside the repo at Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/teach/ and IS pushed:
+  Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/teach/lessons/0001-wave-system-awaitable.html   <- your weakest area, start here
+  Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/teach/lessons/0002-pool-and-spaceobject.html
+  Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/teach/lessons/0003-events-and-state.html
+  Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/teach/reference/architecture-cheat-sheet.html   <- print this, take it to class
+  Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/teach/reference/glossary.html                   <- every term the teacher may use
+  Assets/Scripts/documentation/CODE-REVIEW-2026-12-08/teach/MISSION.md                                <- why you are learning this
+
+Course rules + code map: AGENTS.md (repo root, next to ShootEmUp.sln)
+Exam spec (Finnish, authoritative): Assets/Scripts/documentation/raw_documentation_from_school_site/final_task.md
+
+## THE ONE THING THAT MATTERS TOMORROW
+
+The game works end to end. Functionality is not the risk. EXPLANATION is the risk.
+final_task.md grades 5 criteria x 20%, and level 5 requires:
+  "Osaa perustella ratkaisujaan, arvioida vaihtoehtoisia toteutustapoja ja tunnistaa
+   ohjelmiston arkkitehtuurin vahvuuksia sekä kehityskohteita."
+=> For every example you show, you must say WHAT / HOW / WHY, and name one alternative you rejected.
+
+Five deductors (-0.5 to -1 each) can fire. The two most likely for you:
+  1. "Lähdekoodin puutteellinen ymmärtäminen"       - you cannot explain a line you showed
+  2. "Kritiikitön tekoälyn ... koodin hyödyntäminen" - AI-written code you cannot evaluate or justify
+Mitigation: never present a file you have not walked line-by-line tonight, and always say what YOU decided.
+
+## WHAT THE AUDIT FOUND (counts)
+
+  Blockers   3  -> F1 build portability of Resources; F2 no music at all; F3 nothing play-tested since ~14 fix rounds
+  Major      9  -> F4..F12: enemy weapons identical, player weapons identical stats, Effect prefab stacks 2 scripts,
+                   UiMainMenuButton dead code on 10 buttons, public fields vs §2.8, BossEnemy shadows firingCts,
+                   wave textures never destroyed, EnemyZigzag Camera.main per shot, domain-reload-off complexity
+  Minor     13  -> F13..F26: five weapons vs spec three, name-string identity, singleton reach, dead members,
+                   no HUD wave readout, shoot SFX ignores its clip arg, docs violate §5, stray files, EventSystem
+                   sprawl, Debug.Log spam, bossLike() by score, hand-made GUIDs, bombs-vs-5-levels wording
+  Clean/OK    7 -> F27..F33: controller names intact, ZERO tags, §2.6 caching, plain-C# logic layer, boots from any
+                   scene, push-only HUD with symmetric event subscription, spec boss/lives/ramp implemented
+
+The 7 OK items are your PRESENTATION MATERIAL. Spend most of the 5 minutes on them. See PRESENTATION-SCRIPT.txt.
+
+## DECISIONS THE STUDENT ALREADY MADE (2026-12-07, recorded so a future AI does not re-ask)
+
+  - Scope tonight: teach + docs + SAFE code fixes only. No gameplay redesign.
+  - Editor time available: tonight and tomorrow morning.
+  - Current real state: game runs menu -> waves -> boss -> continues harder; player respawns up to 3 times;
+    Game Over screen works and counts waves. "Basically finished", looks plain (not graded).
+  - Format: live demo + code in the editor, 5 minutes.
+  - Weakest area: wave system / Awaitable / async -> that is lesson 0001 and the centerpiece of the talk.
+  - Git: commit docs AND the currently modified files, push to origin/master (github.com/vilhoKettunen/ShootEmUp).
+  - Docs language: English.
+
+## CORRECTED DEADLINE FACTS (do not mix these up)
+
+  Code review presentation: Mon Dec 8, 2026 (in class) - HARD deadline, mandatory "tentti", alphabetical order.
+  Source zip submission:    OPENS Tue Dec 8 08:00, closes Sun Dec 13 00:00 -> five days of slack. Do NOT rush it tonight.
+                            Name it Kettunen_Vilho_osio9teht.zip (zip the Scripts folder with its subfolders).
