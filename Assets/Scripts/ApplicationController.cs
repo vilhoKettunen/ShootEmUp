@@ -1131,6 +1131,16 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // The ship is now always accounted for; the run-flow branch below only runs mid-run.
         if (Player == null || !Player.IsAlive) return; // debounce: second adapter of one crash
 
+        // FIXED 2026-12-07 round 9 ("HP is 0 but I am not respawning and cannot pick up anything"):
+        // the ship's OnPlayerDied event was subscribed ONLY through SubscribePlayerEvents, which the
+        // pooled Get path never triggers — ObjectPool.Get calls Init(), not OnSpawned — so the boot
+        // instance (subscribed at spawn) was the only ship that could ever report a death. The first
+        // respawn therefore produced a zombie: Rebirth() restored HP and IsAlive, but nothing listened
+        // for its next death, so the run stopped reacting to HP 0 entirely while the ship sat in play
+        // unable to collect pickups (Collectable hands things only to a LIVE ship, and this ship was
+        // alive-but-ignored). Subscribing here closes that hole; it is idempotent via the list guard.
+        SubscribePlayerEvents();
+
         ShowEffect(explosionColorID, Player.transform.position);
         AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 1f, 0.5f);
 

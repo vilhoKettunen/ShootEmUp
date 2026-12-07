@@ -797,3 +797,16 @@ ROUND 8b — what the verification pass found in my own round-8 commit (3 real d
 Still open by design (reported, not defects): the mid-run event-system reconcile pass never CREATES a
 keeper when none exists — unreachable in Main/map/UITesting because all three author an EventSystem and
 boot creates ours otherwise; it recreates on the menu path.
+
+-------------------------------------------------------------------------------
+ROUND 9 — "HP is 0 but nothing happens / I cannot pick anything up at 0 HP"
+-------------------------------------------------------------------------------
+ONE CODE FIX, no Inspector work: HandlePlayerDied now calls SubscribePlayerEvents() first.
+Why it broke: OnPlayerDied was attached only at the BOOT spawn of the ship. The pool's Get path never
+runs that subscription (it raises the wave player's OnSpawned, which wires ENEMY events only), so after
+the first respawn the ship had no death listener at all — HP could reach 0 and game state never heard
+about it. That also explains "cannot pick up upgrades": the ship stayed in play, alive but ignored by
+the run logic. The first death always worked, every death after it silently did not — the classic
+pooling trap where instance setup lives on the wrong path.
+Play-test specifically for this: die ONCE (respawn should appear after ~1s with full HP and weapon
+reset), then die AGAIN a few times. Expect Lives 3 -> 2 -> 1 -> 0, then Game Over with the ship gone.

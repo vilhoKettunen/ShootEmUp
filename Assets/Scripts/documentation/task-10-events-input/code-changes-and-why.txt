@@ -70,3 +70,19 @@ TASK 10 — Events, InputController, game state · Code changes & why (§2.x ref
       EventSystem.Update), then GateUiInputModule re-applies. Earlier rounds only repaired a DEAD
       owned reference, so boot's fallback stayed alive next to Main.unity's authored system and uGUI
       warned once per frame for the whole session (§2.7 one owner; §2.6 lifecycle pass, not polling).
+
+## Update 2026-12-07 round 9 — the pooled ship never reported its own death
+Symptom: "HP is 0 but I am not respawning and cannot pick up anything at 0 HP."
+- Root cause: Player.OnPlayerDied was subscribed ONLY inside SubscribePlayerEvents(), which is called
+  from SpawnPlayerFromPoolAtBottomCenter — i.e. the boot spawn. The pool's Get path raises
+  wavePlayer.OnSpawned (HandleSpawnedObject), and that handler subscribes ENEMY events only, never the
+  player's. So after the first death + Rebirth() the ship was alive again with full HP but had NO
+  listener for OnPlayerDied: every later death went unnoticed, the run stopped reacting to HP 0, and
+  the ship sat in play collecting nothing (Collectable.OnCollision hands pickups only to a live ship —
+  this one was live but ignored by game state).
+- Fix: HandlePlayerDied calls SubscribePlayerEvents() before doing anything else. The list guard makes
+  it idempotent, so re-spawning the same pooled instance can never double-subscribe (§2.7 symmetry).
+- Teaching point (the real lesson): an event subscription must be attached wherever instances are
+  created. A pool creates instances in ONE place (Get), so the subscription has to live on that path;
+  attaching it only at the first spawn silently works once and then breaks — which is why this bug
+  survived several play-tests: the FIRST death always worked, every death after it did not.
