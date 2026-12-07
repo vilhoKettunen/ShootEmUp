@@ -1,4 +1,4 @@
-﻿===========================================================================
+===========================================================================
 TASK 10 — Events, InputController, game state · What to learn (concepts)
 ===========================================================================
 
@@ -80,3 +80,25 @@ toggling component.enabled only skips Update. To remove an EventSystem from cons
 SetActive(false) (unregisters immediately) + Destroy next frame (never during Update).
 And never disable the ONLY EventSystem while buttons must still respond — pause/game-over
 menus need it alive. Gate on gameplay state, not on existence.
+
+## 2026-12-07 round 6/6b — pause vs Awaitable, and who owns the EventSystem (verified facts)
+- Time.timeScale = 0 freezes MOVEMENT (Time.deltaTime reads 0), NOT the frame loop. Coroutines
+  and Awaitable.NextFrameAsync still wake every real frame; WaitForSecondsAsync advances by scaled
+  time only, so a paused chain idles instead of burning its wait. Consequence: caps that measure
+  game time (Time.time deltas) never fire during pause — measure elapsed GAME time for gameplay
+  waits, unscaled only for teardown/drain accounting.
+- Never write Time.timeScale from a helper coroutine. AsyncRunner used to "unfreeze" a stuck task
+  after 5s — but long-running tasks (enemy fire loops, the lap chain) never complete, so pausing
+  ≥5s unfroze the game behind the pause menu. Pause is ApplicationController's business (§2.7).
+- uGUI EventSystem registration lives in OnEnable/OnDisable of the GameObject: component.enabled
+  = false keeps it registered (the "2 event systems" warning keeps counting it). SetActive is the
+  ownership knob; destroy outside Update (deferred) or uGUI's static list corrupts permanently.
+- Keeper naming matters: a boot-created fallback must NOT share the authored object's name, or the
+  "prefer the authored one" rule depends on FindObjectsByType order. Ours is "Game EventSystem".
+- Gate predicate for button flow: active unless a run is actively playing un-paused —
+  SetActive(!(isPlaying && !isPaused)). Menu/pause/game-over need clicks; a running wave has no
+  clickable views, so stray input cannot reach gameplay. Gameplay keys gate separately (§2.7).
+- Serialized fields survive Play sessions when domain reload is disabled: a scene-authored hub
+  wakes with a stale Ui reference → boot guards must be session-scoped (singleton), Init(force)
+  from the RuntimeInitializeOnLoad hook, and a boot sweep destroys DDOL survivors of old sessions
+  (the "two UIs competing" symptom was exactly two hubs each owning one canvas).

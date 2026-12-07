@@ -138,7 +138,9 @@ public class ApplicationController : SingletonMono<ApplicationController>
                 go.transform.SetParent(transform);
                 fallbackCamera = go.AddComponent<Camera>();
                 fallbackCamera.orthographic = true;
-                fallbackCamera.orthographicSize = 5f;
+                // FIXED 2026-12-07 round 6: authored cameras run ortho size 15; a fallback at
+                // 5 would compute spawn/despawn lines against a different view than the game.
+                fallbackCamera.orthographicSize = 15f;
                 fallbackCamera.clearFlags = CameraClearFlags.SolidColor;
                 fallbackCamera.transform.position = new Vector3(0f, 0f, -10f);
             }
@@ -187,14 +189,62 @@ public class ApplicationController : SingletonMono<ApplicationController>
             return;
         }
 
-        hub.Init();
+        hub.Init(force: true); // boot always re-runs even with a stale serialized Ui (§round 6b)
+    }
+
+    /// <summary>Boot sweep: destroy every OTHER ApplicationController root (and its UI)
+    /// that survived a Play-session transition as DontDestroyOnLoad. With play-mode domain
+    /// reload disabled the singleton cache clears at session end, so each session gets a
+    /// fresh hub — and any DDOL survivor of an older session keeps its instantiated UI
+    /// canvas alive alongside → "two UIs competing in the scene", HUD rendered outside the
+    /// view. Runs BEFORE this hub instantiates anything (§2.7: exactly one owner).
+    /// FIXED 2026-12-07 round 6b (verifier): FindObjectsByType can hand out a wrapper whose
+    /// native side is already destroyed during teardown — calling methods on it throws, and
+    /// GetComponentInParent walks destroyed ancestors. Guard with the Unity == operator
+    /// first (§2.3 type-based ownership, never tags).
+    /// FIXED 2026-12-07 round 6b (self-caught while tracing Main.unity): Main authors an
+    /// ApplicationController GameObject, and SingletonMono hands boot the FIRST live match —
+    /// possibly that scene object with stale serialized fields, while a fresh DDOL hub from
+    /// the previous session still rides along as `this`. The sweep must therefore never
+    /// destroy the hub WE are initializing: identity is decided by the live singleton cache
+    /// (SingletonMono.CurrentSafe), not by `this` alone.</summary>
+    private void SweepStaleHubsAndUi()
+    {
+        ApplicationController bootHub = SingletonMono<ApplicationController>.CurrentSafe;
+        ApplicationController[] hubs = FindObjectsByType<ApplicationController>(FindObjectsSortMode.None);
+        foreach (ApplicationController other in hubs)
+        {
+            if (other == null || other == this || other == bootHub) continue; // only foreign survivors
+            Destroy(other.gameObject); // its UI, pool node and views ride along
+        }
+
+        // UI canvases instantiated by a destroyed hub are children of that hub, but an old
+        // UI root could sit at scene top level too: destroy any UIController not owned by
+        // THIS hub. Lifecycle event, never per frame (§2.6).
+        UIController[] canvases = FindObjectsByType<UIController>(FindObjectsSortMode.None);
+        foreach (UIController canvas in canvases)
+        {
+            if (canvas == null || canvas == Ui) continue;
+            Destroy(canvas.gameObject);
+        }
+    }
+
+    /// <summary>After the sweep, guarantee exactly ONE UIController in the scene: ours.
+    /// Catches an orphan canvas Unity left behind when its hub GameObject was torn down.</summary>
+    private void EnsureSingleUiCanvas()
+    {
+        UIController[] canvases = FindObjectsByType<UIController>(FindObjectsSortMode.None);
+        foreach (UIController canvas in canvases)
+        {
+            if (canvas != null && canvas != Ui) Destroy(canvas.gameObject);
+        }
     }
 
     /// <summary>
     /// One-time boot: UI + pool + player + audio + input, then show the main
     /// menu. Called once by OnInit (guarded against double-boot).
     /// </summary>
-    public void Init()
+    public void Init(bool force = false)
     {
         // NOT a bool field guard: this hub lives as a plain scene GameObject, and
         // with play-mode DOMAIN RELOAD DISABLED (EditorSettings.asset) serialized
@@ -202,7 +252,21 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // would silently skip boot on the next Play (no UI past the menu, zero
         // errors). The real once-per-session guard is SingletonMono: Instance hands
         // out ONE live hub per session and OnInit fires exactly once per session.
-        if (Ui != null) return; // boot already ran for this hub instance
+        // FIXED 2026-12-07 round 6b (verifier): if a scene ever authors its own
+        // ApplicationController GameObject, it wakes with a STALE Ui reference from the
+        // last session and boot would skip itself — subscriptions dead, sweep skipped.
+        // OnInit passes force:true: boot always re-runs; the guard only protects against
+        // a manual double Init() call.
+        if (!force && Ui != null) return; // boot already ran for this hub instance
+
+        // FIXED 2026-12-07 round 6 ("two UIs competing in the scene"): with domain reload
+        // disabled, SingletonMono clears its static cache when Play ENDS, so each session
+        // gets a NEW hub — but a DontDestroyOnLoad hub from a PREVIOUS session survives the
+        // transition and keeps its instantiated UI canvas alive. Two hubs → two canvases →
+        // competing menus, HUDs rendered outside the view, doubled buttons. Boot sweeps the
+        // survivors FIRST: only this session's hub may own UI (§2.7 — one owner).
+        SweepStaleHubsAndUi();
+        EnsureSingleUiCanvas();
 
         // Session hygiene for the play-mode setup of THIS project: domain reload is
         // DISABLED (EditorSettings.asset), so statics and Time.timeScale survive
@@ -443,10 +507,19 @@ public class ApplicationController : SingletonMono<ApplicationController>
                         FindObjectsSortMode.None);
                 if (live.Length > 0)
                 {
-                    ownedEventSystem = live[0];
-                    UnityEngine.EventSystems.EventSystem.current = ownedEventSystem;
-                    for (int i = 1; i < live.Length; i++)
+                    // FIXED 2026-12-07 round 6: adopt the scene-AUTHORED survivor when one
+                    // exists (name "EventSystem"), never an arbitrary index — live[0] could
+                    // be a leftover boot-created clone and leave the authored one destroyed.
+                    int adopt = 0;
+                    for (int i = 0; i < live.Length; i++)
                     {
+                        if (live[i].gameObject.name == "EventSystem") { adopt = i; break; }
+                    }
+                    ownedEventSystem = live[adopt];
+                    UnityEngine.EventSystems.EventSystem.current = ownedEventSystem;
+                    for (int i = 0; i < live.Length; i++)
+                    {
+                        if (i == adopt) continue;
                         // Deactivate NOW → unregisters from uGUI's static list this frame;
                         // Destroy lands next frame (never during EventSystem.Update).
                         live[i].gameObject.SetActive(false);
@@ -469,8 +542,21 @@ public class ApplicationController : SingletonMono<ApplicationController>
         #if UNITY_EDITOR
         if (!UnityEditor.EditorApplication.isPlaying) yield break; // Unity is tearing down: hands off
         #endif
+
+        // FIXED 2026-12-07 round 6b: reconcile owns the keeper GameObject's active state,
+        // so every pass ends with the gate applied — otherwise an adopted authored system
+        // stays active during a run (clicks into a frozen game) or ours stays hidden in
+        // the menu (dead buttons). GateUiInputModule reads isPlaying (§2.7: one owner).
         EnsureEventSystem();
+        GateUiInputModule();
     }
+
+    /// <summary>Fallback EventSystem name. FIXED 2026-12-07 round 6b: ours must NOT be named
+    /// "EventSystem" — the keeper rule prefers any object with that name as the SCENE-AUTHORED
+    /// one, and a boot-created clone sharing the name made the choice depend on
+    /// FindObjectsByType order (the scene's own system could lose). The fallback is now named
+    /// so it never wins against an authored keeper, yet stays findable.</summary>
+    private const string FallbackEventSystemName = "Game EventSystem";
 
     /// <summary>
     /// Guarantees EXACTLY ONE EventSystem in the scene at all times (§2.5 — UI must
@@ -507,7 +593,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         {
             if (ownedEventSystem != null) return; // stale reference only: nothing to reconcile
 
-            GameObject es = new GameObject("EventSystem");
+            GameObject es = new GameObject(FallbackEventSystemName);
             // NOT parented to the hub — see fix (b): it must die with its scene.
             ownedEventSystem = es.AddComponent<UnityEngine.EventSystems.EventSystem>();
             es.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
@@ -516,22 +602,35 @@ public class ApplicationController : SingletonMono<ApplicationController>
         }
 
         int keep = 0;
-        if (ownedEventSystem != null)
-        {
-            // No scene-authored one → ours (if still present) is the keeper.
-            for (int i = 0; i < found.Length; i++)
-            {
-                if (found[i] == ownedEventSystem) { keep = i; break; }
-            }
-        }
+        // FIXED 2026-12-07 round 6: the SCENE-AUTHORED keeper wins FIRST, always.
+        // Main.unity and UITesting.unity each author an "EventSystem"; ours is fallback
+        // for scenes that forgot one (map.unity). The old order checked ours first, so a
+        // boot-created keeper could win over the scene's own — two live systems while the
+        // duplicate was still queued for destruction → per-frame spam.
+        // FIXED 2026-12-07 round 6b: ours is named "Game EventSystem" now, so this name
+        // match can only hit an authored object — it no longer depends on search order.
         for (int i = 0; i < found.Length; i++)
         {
-            // Scene-authored keeper: named "EventSystem" and NOT ours. A scene's own
-            // EventSystem serves that scene's canvases; ours is only fallback infra.
-            if (found[i] != ownedEventSystem && found[i].gameObject.name == "EventSystem")
+            if (found[i].gameObject.name == "EventSystem")
             {
                 keep = i;
                 break;
+            }
+        }
+        if (ownedEventSystem != null)
+        {
+            // No scene-authored one → ours (if still present) is the keeper.
+            bool authored = false;
+            for (int i = 0; i < found.Length; i++)
+            {
+                if (found[i].gameObject.name == "EventSystem") { authored = true; break; }
+            }
+            if (!authored)
+            {
+                for (int i = 0; i < found.Length; i++)
+                {
+                    if (found[i] == ownedEventSystem) { keep = i; break; }
+                }
             }
         }
 
@@ -561,21 +660,26 @@ public class ApplicationController : SingletonMono<ApplicationController>
         UnityEngine.EventSystems.EventSystem.current = keeper;
     }
 
-    /// <summary>One gate for ALL button flow: our keeper EventSystem is ACTIVE only
-    /// while gameplay input is allowed (menu views set true, pause/game-over set false).
-    /// FIXED 2026-12-07 round 5 (verifier caught the regression): toggling the
-    /// COMPONENT's enabled flag does NOT unregister it — uGUI registers EventSystems in
-    /// a static list from OnEnable/OnDisable of the OBJECT, so a disabled-but-alive
-    /// keeper still counts as registered ("2 event systems" risk) and its module keeps
-    /// raycasting. Worse: disabling the whole component killed pause/game-over buttons.
-    /// The correct knob is the GameObject: SetActive(false) unregisters it cleanly; menu
-    /// views are instantiated by the hub (they survive with it), so clicks flow to them
-    /// whenever gameplay input is off — exactly when their buttons must work.</summary>
+    /// <summary>One gate for the keeper EventSystem's GameObject: uGUI registers and
+    /// unregisters EventSystems from OnEnable/OnDisable of the OBJECT, so SetActive is the
+    /// ownership knob (component.enabled=false does NOT unregister — verifier-verified).
+    /// FIXED 2026-12-07 round 5→6b across three verifier passes: gating on gameplay input
+    /// inverted the purpose (pause/game-over set gameplay OFF → their buttons died);
+    /// "!isPlaying" alone killed pause buttons too (pause keeps isPlaying true). Final rule:
+    /// ACTIVE unless a run is actively playing un-paused — i.e. buttons work in the menu,
+    /// while paused, and on game over; during a running wave nothing clickable exists
+    /// (menu views are hidden), so stray clicks cannot reach gameplay (§2.7 one owner).</summary>
     private void GateUiInputModule()
     {
+        // FIXED 2026-12-07 round 6 (the "2 event systems" spam that survived every fix):
+        // Main.unity and UITesting.unity EACH author their own EventSystem, and this hub
+        // lives in DontDestroyOnLoad — so boot created ours while the scene's one woke up
+        // beside it, and reconcile kept both alive for a frame. The keeper rule is now
+        // absolute: an authored object named "EventSystem" ALWAYS wins; ours is fallback
+        // infrastructure for scenes that forgot one (map.unity), nothing more.
         if (ownedEventSystem == null) return;
-        bool allow = InputController.Current?.GameplayInputAllowed ?? true;
-        ownedEventSystem.gameObject.SetActive(allow);
+        // Active whenever buttons may be on screen: menu, pause view, game-over view.
+        ownedEventSystem.gameObject.SetActive(!(isPlaying && !isPaused));
     }
 
     /// <summary>
@@ -769,11 +873,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
         }
 
         isPaused = true;
-        Time.timeScale = 0f; // enemies/bullets freeze; our Awaitable delays use unscaled time
-        // While paused, EventSystem.Update still runs (time-independent) — a stale or
-        // duplicate `current` can fire button clicks into the frozen game. Gate the UI
-        // module: only OUR keeper with gameplay input allowed may receive clicks (§2.7).
-        GateUiInputModule();
+        // FIXED 2026-12-07 round 6b (verified): timeScale=0 freezes MOVEMENT, not the frame
+        // loop — NextFrameAsync still wakes and Time.deltaTime reads 0, so Awaitable chains
+        // idle until ResumeGame restores the scale. Wave caps now measure game time
+        // (Time.time), so a pause never burns them; effects animate on real time.
+        Time.timeScale = 0f; // enemies/bullets freeze; wave waits freeze with them
         InputController.Current?.SetGameplayInput(false); GateUiInputModule();
         AudioController.PauseAudioListener(true);
 

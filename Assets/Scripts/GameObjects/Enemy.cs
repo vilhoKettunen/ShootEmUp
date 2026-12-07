@@ -84,8 +84,11 @@ public class Enemy : SpaceObject, IDamageable
     protected virtual void Awake()
     {
         health = startHealth;
-        mainCamera = Camera.main; // once (§2.6)
         spriteRenderer = CameraHelper.FindSprite(gameObject); // once (§2.6)
+        // FIXED 2026-12-07 round 6b: Camera.main may be null in Awake when the hub boots
+        // before this scene's camera exists — re-resolve lazily (a rare Find, once per
+        // spawn at most, never per frame §2.6) so the recycle gate can never silently die.
+        if (mainCamera == null) mainCamera = Camera.main;
     }
 
     /// <summary>
@@ -96,6 +99,8 @@ public class Enemy : SpaceObject, IDamageable
     private void Update()
     {
         Move();
+
+        if (mainCamera == null) mainCamera = Camera.main; // lazy once (§2.6)
 
         if (mainCamera != null)
         {

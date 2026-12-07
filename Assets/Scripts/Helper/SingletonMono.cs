@@ -203,15 +203,31 @@ public class SingletonMono<T> : MonoBehaviour where T : MonoBehaviour
         if (_instance == this as T) _instance = null;
     }
 
+    /// <summary>True while Unity is inside a play session (editor-only helper). Used by
+    /// the live-instance lookup below: during PLAY-TEARDOWN FindObjectsByType still lists
+    /// objects Unity has begun destroying, and keeping one would hand Instance() a corpse
+    /// whose DontDestroyOnLoad node survives into edit mode — poisoning the NEXT session
+    /// with duplicate hubs/UI (observed 2026-12-07 as "two UIs competing in the scene").</summary>
+    private static bool IsPlaySessionActive()
+    {
+#if UNITY_EDITOR
+        return UnityEditor.EditorApplication.isPlaying;
+#else
+        return true; // builds: there is no edit mode — every lookup is a real session
+#endif
+    }
+
     /// <summary>
     /// FindAnyObjectByType can return an object Unity has already destroyed but not
     /// yet removed from its lookup (typical during Play teardown): the C# wrapper is
     /// non-null while the native side is gone, so `== null` misses it and the cache
-    /// keeps a corpse. Enumerate and keep only live objects. (§2.6: lookups here run
-    /// once per cache miss, never per frame.)
+    /// keeps a corpse. Enumerate and keep only live objects — and refuse to adopt
+    /// anything at all once the play session is ending (see IsPlaySessionActive).
+    /// (§2.6: lookups here run once per cache miss, never per frame.)
     /// </summary>
     private static T FindLiveInstance()
     {
+        if (!IsPlaySessionActive()) return null; // teardown: nothing may be adopted now
         foreach (Object obj in Object.FindObjectsByType(typeof(T)))
         {
             if (obj != null) return (T)obj;
@@ -219,9 +235,10 @@ public class SingletonMono<T> : MonoBehaviour where T : MonoBehaviour
         return null;
     }
 
-    /// <summary>Same live-only filter, for the duplicate report above.</summary>
+    /// <summary>Same live-only filter + teardown refusal, for the duplicate report above.</summary>
     private static Object[] FindLiveInstances()
     {
+        if (!IsPlaySessionActive()) return new Object[0];
         System.Collections.Generic.List<Object> live = new System.Collections.Generic.List<Object>();
         foreach (Object obj in Object.FindObjectsByType(typeof(T)))
         {

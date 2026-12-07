@@ -538,3 +538,56 @@ menu, pause + game-over views) was authored directly as YAML text files.
   running (#if UNITY_EDITOR guard), so shutdown never mutates anything. Teaching point: with
   domain reload off, lifecycle callbacks fire at session END too — guards must distinguish
   "new session" from "teardown".
+
+## ROUND 6 + 6b (2026-12-07) — UITesting play session: two UIs, event-system spam,
+## weapon warnings, wave-clear caps, boss stall. All code-side; NO editor work needed,
+## but read this to understand what changed and why (teaching mode §4).
+
+- SYMPTOM "UI stuck outside the play screen": UITesting.unity's Main Camera was PERSPECTIVE
+  (orthographic: 0, size 5) while gameplay lives on world plane z=0 across ±15 units. Fixed in
+  Assets/Scenes/UITesting.unity: orthographic 1, size 15, position (0,0,-10) — same as Main.
+  map.unity camera also raised to ortho size 15 for consistency (§2.5: any scene can boot).
+- SYMPTOM "two UIs competing in the scene": with play-mode domain reload DISABLED,
+  SingletonMono clears its cache when Play ENDS, so every session gets a NEW hub — but a
+  DontDestroyOnLoad hub from the PREVIOUS session survives and keeps its instantiated UI
+  canvas alive beside the new one. Init() now sweeps survivors FIRST (SweepStaleHubsAndUi):
+  destroy foreign ApplicationController roots + any UIController that is not ours, then boot
+  instantiates exactly one UI (§2.7 — one owner per concern). Main.unity authors its own hub
+  GameObject, so the sweep must never destroy the hub WE are initializing: identity comes
+  from SingletonMono.CurrentSafe (the live cache), not from 	his alone.
+- BOOT GUARD hardened: Init(bool force) + OnInit passes force:true. A scene-authored hub wakes
+  with a STALE serialized Ui reference (domain reload off); without force, boot skipped itself
+  and the stale canvas stayed. Teaching point: serialized fields survive Play sessions in this
+  project — guards must be session-scoped (the singleton), never field-scoped.
+- SYMPTOM "There are 2 event systems in the scene" surviving every fix: our fallback keeper was
+  created with the SAME name as the authored object ("EventSystem"), so keeper choice depended
+  on FindObjectsByType order and the scene's own system could lose. The fallback is now named
+  "Game EventSystem": the keeper rule (prefer an authored "EventSystem") can no longer pick ours.
+- EVENT GATE final form (three verifier passes to get here): GateUiInputModule sets the keeper
+  GameObject active UNLESS a run is actively playing un-paused: SetActive(!(isPlaying && !isPaused)).
+  Menu, pause and game-over buttons need a REGISTERED EventSystem (uGUI registers via OnEnable of
+  the OBJECT); during a running wave nothing clickable exists, so stray clicks cannot reach play.
+  Gameplay keys/mouse stay gated by InputController.SetGameplayInput (§2.7). Teaching point:
+  component.enabled=false does NOT unregister; GameObject SetActive does.
+- SYMPTOM "[Enemy] 'EnemyTank(Clone)'/'EnemyDropper(Clone)' has no weapon assigned": prefabs had
+  weapon fileID 0. Assigned "Spread enemy.asset" (guid b50516f61890ac64aa53df6fa9317905) in
+  EnemyTank.prefab + EnemyDropper.prefab — same weapon the Vulture uses (§2.8: data lives in
+  prefabs/SOs, not code). If the warning still appears after reimport, Unity failed to load the
+  asset — Reimport Assets/ScriptableObjects/Weapons/Spread enemy.asset and report.
+- SYMPTOM "Wave-clear wait hit the 20s cap" spam + "Boss-fight wait stalled 30s": two causes.
+  (1) The caps summed POLL TICKS (0.25 per wake) instead of elapsed time — event wakes added fake
+  time, so a busy wave hit the cap in seconds and the boss watchdog never reset on real progress.
+  Both waits now measure Time.time deltas; the boss clock resets whenever the active count drops.
+  (2) Objects parked at Y −281: their despawn gate was dead because Camera.main was null in Awake
+  when boot ran before scene objects existed. Enemy/Obstacle/Collectable/Bullet now re-resolve
+  mainCamera lazily (only while null — a rare Find, never per frame §2.6), so recycle lines always
+  exist and nothing drifts forever below the view.
+- PAUSE MECHANICS clarified (round 6 had an unsafe "unpause net"): timeScale=0 freezes MOVEMENT,
+  not the frame loop — NextFrameAsync still wakes each real frame and Time.deltaTime reads 0, so
+  Awaitable chains idle until ResumeGame restores the scale. AsyncRunner NEVER writes Time.timeScale
+  anymore (a per-task coroutine unfreezing the game behind the pause menu was a blocker); wave caps
+  use game time, so pausing never burns them. SimpleSpriteAnimator now waits on REAL time so an
+  explosion finishes and its pooled effect returns even while paused.
+- Play-test protocol unchanged: STOP Play → click Unity (reimport) → wait for compile → Play in
+  UITesting (or Main — recommended) → New Game → difficulty → Start. Expect: no event-system spam,
+  one UI, enemies fire, waves clear without cap warnings, boss above halfway, lap 2 after the kill.

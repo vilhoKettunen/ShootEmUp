@@ -42,7 +42,10 @@ public class Bullet : SpaceObject
     protected void Awake()
     {
         spriteRenderer = GetComponent<SpriteRenderer>();
-        mainCamera = Camera.main; // the scene camera exists at boot; re-finding per frame was the old smell
+        // FIXED 2026-12-07 round 6b: Camera.main may be null in Awake when the hub boots
+        // before this scene's camera exists — Update re-resolves lazily below (a rare Find,
+        // never per-frame once found §2.6) so a bullet can never fly forever un-recycled.
+        mainCamera = Camera.main;
     }
 
     /// <summary>Damage this specific shot deals. Set by SetOwnerAndDamage.</summary>
@@ -181,6 +184,8 @@ public class Bullet : SpaceObject
         elapsed += Time.deltaTime;
 
         if (movementParameters == null) return;
+
+        if (mainCamera == null) mainCamera = Camera.main; // lazy once (§2.6)
 
         // ONE line of movement — the pure class knows HOW (Straight/Sine/Target/Eased).
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);

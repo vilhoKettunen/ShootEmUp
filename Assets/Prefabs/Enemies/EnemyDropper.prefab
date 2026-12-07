@@ -276,7 +276,7 @@ MonoBehaviour:
   startHealth: 40
   scoreValue: 250
   contactDamage: 1
-  weapon: {fileID: 0}
+  weapon: {fileID: 11400000, guid: b50516f61890ac64aa53df6fa9317905, type: 2}
   fireInterval: 1.6
   stuckRecycleSeconds: 14
   movementParameters: {fileID: 11400000, guid: c0ffee000000000000000000000000e4, type: 2}

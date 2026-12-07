@@ -110,12 +110,18 @@ public class EnemyWavePlayer
     /// PollTickSeconds fallback timer — never per frame (§2.6).</summary>
     public async Awaitable WaitForWaveClearAsync(CancellationToken token)
     {
+        // FIXED 2026-12-07 round 6b (verifier): the cap summed POLL TICKS, not elapsed
+        // time — every event wake added 0.25s too, so a busy wave "hit the cap" in far
+        // less than 20 real seconds and logged spam. Measure real game time instead: a
+        // paused frame delta is 0, so the wait simply freezes with the game (§pause).
         float waited = 0f;
+        float lastRealTime = Time.time;
         while (!token.IsCancellationRequested && ActiveGameplayCount() > 0 && !AllGameplayOffScreen())
         {
             // Either signal wakes us: an object left play, or a short poll tick.
             await WaitForEitherAsync(token);
-            waited += PollTickSeconds;
+            waited += Time.time - lastRealTime;
+            lastRealTime = Time.time;
             if (waited >= MaxClearWaitSeconds)
             {
                 Debug.LogWarning("[EnemyWavePlayer] Wave-clear wait hit the " + MaxClearWaitSeconds +
@@ -176,14 +182,23 @@ public class EnemyWavePlayer
         //     was invisible to pacing — that is exactly what hung lap 2).
         //  b) A generous watchdog: if nothing left play for BossStallWarnSeconds, log the
         //     culprits and continue anyway. The game must never freeze in silence.
+        // FIXED 2026-12-07 round 6b (verifier): the stall clock summed POLL TICKS and never
+        // RESET when objects actually left play — a busy fight reported "stalled 30s".
+        // Real game time now, reset on every genuine count-decrease beat.
         float sinceLastLeft = 0f;
+        float lastRealTime = Time.time;
+        int lastCount = ActiveGameplayCount();
         while (!token.IsCancellationRequested && ActiveGameplayCount() > 0)
         {
             await WaitForEitherAsync(token);
-            if (ActiveGameplayCount() == 0) return;
+            int count = ActiveGameplayCount();
+            if (count == 0) return;
 
-            // WaitForEitherAsync wakes on events OR ticks: measure real time between wakes.
-            sinceLastLeft += 0.25f;
+            sinceLastLeft += Time.time - lastRealTime;
+            lastRealTime = Time.time;
+            if (count < lastCount) sinceLastLeft = 0f; // progress: the clock restarts
+            lastCount = count;
+
             if (sinceLastLeft >= BossStallWarnSeconds)
             {
                 Debug.LogWarning("[EnemyWavePlayer] Boss-fight wait stalled " + BossStallWarnSeconds +

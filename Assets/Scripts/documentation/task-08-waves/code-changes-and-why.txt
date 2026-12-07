@@ -53,3 +53,14 @@ TASK 8 — Wave system · Code changes & why (rule refs AGENTS.md §2.x)
 Rule check summary: no tags (§2.3), plain-C# logic classes (§2.4), Resources-loaded data so any scene
 boots (§2.5), references injected once in constructors (§2.6), responsibilities split generator/player/
 manager/controller (§2.7), everything spawned from pool prefabs, zero hand-placed objects (§2.8).
+
+## 2026-12-07 round 6/6b — wave pacing timing truth (§wave-clear)
+- WaitForWaveClearAsync / WaitForBossFightClearAsync now measure elapsed GAME time (Time.time
+  deltas between wakes) instead of summing PollTickSeconds constants. Why: every event wake added
+  a fake 0.25s, so busy waves "hit the 20s cap" within seconds and spammed warnings; the boss
+  watchdog also never reset when objects genuinely left play. §2.6: still event-driven polling.
+- Pause semantics verified: timeScale=0 freezes movement but not frames — chains idle at deltaTime
+  0 and resume untouched; caps measured in game time therefore cannot burn during a pause (§pause).
+- Stragglers parked at Y −281 came from a dead despawn gate (Camera.main null in Awake at boot):
+  Enemy/Obstacle/Collectable/Bullet re-resolve the camera lazily while null — a rare Find, never
+  per frame (§2.6), so recycle lines always exist and pacing can wait for real clears.

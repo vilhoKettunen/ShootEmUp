@@ -67,3 +67,11 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - [x] Boss.prefab gained hoverAboveMidpoint: 0.5 (data, §2.8 justified).
 - [ ] Play-test: boss sweeps above the halfway line at both phases; next lap starts only
       after the boss dies and its drops have drifted off.
+
+## 2026-12-07 round 6/6b — boss fight + drops fixes (code done; nothing to do in editor)
+- [x] EnemyTank/EnemyDropper prefabs: weapon assigned "Spread enemy.asset" by guid — the
+      "[Enemy] has no weapon assigned" warnings are gone after reimport (§2.8 data in prefabs).
+- [x] Boss watchdog measures game time and resets when the active count drops — a busy fight no
+      longer reports "stalled 30s"; lap 2 follows the kill (BossEnemy.OnEnemyDied forwards NotifyObjectLeft).
+- [x] Pickups/obstacles recycle reliably now: camera re-resolved lazily, so drift-down drops exit
+      the view and stop counting as active wave content (§2.6 lazy Find only while null).

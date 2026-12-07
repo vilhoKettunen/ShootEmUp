@@ -92,7 +92,10 @@ public class SimpleSpriteAnimator : MonoBehaviour
             foreach (Sprite frame in Frames)
             {
                 Target.sprite = frame;
-                yield return new WaitForSeconds(frameTime);
+                // FIXED 2026-12-07 round 6b: effects animate on REAL time, not scaled game
+                // time. A paused game must still finish its explosion and return the pooled
+                // effect — a WaitForSeconds(0) here would strand it mid-animation forever.
+                yield return new WaitForSecondsRealtime(frameTime);
             }
 
             // One full cycle done: report through the delegates.

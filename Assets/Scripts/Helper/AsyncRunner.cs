@@ -31,10 +31,14 @@ public class AsyncRunner : SingletonMono<AsyncRunner>
         // whose OperationCanceledException was still pending, so Awaitable never
         // reached IsCompletedSuccessfully and Unity logged "task failed" (observed on
         // StopWaves during game over). Cancellation is an expected exit: drain it here.
-        // FIXED 2026-12-07 ("nothing happens after the boss"): a task that never
-        // completes kept this coroutine spinning forever and swallowed its exception —
-        // the lap chain died SILENTLY one frame after the boss fight, so no lap 2 ever
-        // started. Now: bounded drain + loud error when a task is stuck past the cap.
+        // FIXED 2026-12-07 round 6b (verifier-caught): a timeScale=0 freeze does NOT stop
+        // the frame loop — NextFrameAsync wakes every real frame and Time.deltaTime reads
+        // 0, so paused chains keep RUNNING with frozen motion. A previous "unpause net"
+        // here wrote Time.timeScale from per-task coroutines: fire loops and the lap chain
+        // are long-running, so pausing ≥5s unfroze the game behind the pause menu (and
+        // racing finally-blocks stamped stale values back). AsyncRunner NEVER touches
+        // timeScale now — pause is ApplicationController's business (§2.7), chains just
+        // idle at deltaTime 0 until ResumeGame restores it.
         const float DrainCapSeconds = 5f; // generous: completion normally takes ≤1 frame
         float waited = 0f;
         while (!task.IsCompleted && !token.IsCancellationRequested)
