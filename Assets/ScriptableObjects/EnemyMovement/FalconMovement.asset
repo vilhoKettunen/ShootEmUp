@@ -12,10 +12,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8eaaddfd311d1b34e86603a3e8d643d0, type: 3}
   m_Name: FalconMovement
   m_EditorClassIdentifier: Assembly-CSharp::SOMovementParameters
-  pattern: 2
+  pattern: 1
   direction: {x: 0, y: -1}
   speed: 4
-  amplitude: 0
-  frequency: 0
+  amplitude: 2.6
+  frequency: 0.9
   duration: 0
   targetOffset: {x: 0, y: -6}

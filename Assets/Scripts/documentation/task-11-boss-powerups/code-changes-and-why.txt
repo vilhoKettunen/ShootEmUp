@@ -82,3 +82,21 @@ TASK 11 — Boss, roster, drops, bombs, obstacles · Code changes & why (§2.x r
       ±15.2 against a visible band of ≈±24.8 — wide, but never pinned against the safety clamp.
 - [x] BossEnemy.Init reuses the base Enemy's cached spriteRenderer instead of FindSprite per pool
       Get (§2.6: one reference, resolved in Awake).
+
+## Update 2026-12-07 round 13 — two enemies parked inside the view and blocked the next wave
+Symptom: "droppers and falcons sometimes randomly stop moving and therefore the game struggles to give the
+next wave, sometimes droppers get stuck at the bottom part of the visible playing field where I cannot kill
+them anymore".
+Root cause was DATA, not code: both movement assets used pattern 2 = MovePattern.Target, whose math
+(MovementPatterns.MoveToTarget) travels from spawn to (spawn + TargetOffset) and then HOLDS forever.
+- DropperMovement: targetOffset y -24 at speed 2.5 → parks after ~9.6s. Spawned above the top edge (ortho
+  half-height 15), it stops just below the visible bottom, unkillable but still counted as in play.
+- FalconMovement: targetOffset y -6 at speed 4 → parks after ~1.5s, hovering mid-screen forever.
+Because EnemyWavePlayer waits for every gameplay object to leave play, a parked enemy delays the next wave;
+the stuck-recycle guard (stuckRecycleSeconds 20) eventually removes it, which is why the delay looked random.
+Fix (asset values only, no code): pattern 0 = Straight for the Dropper (constant downward velocity, so it
+crosses the bottom edge and recycles like every other fly-through), pattern 1 = Sine for the Falcon
+(amplitude 2.6, frequency 0.9 → a continuous wiggle while descending; Sine = Straight + perpendicular wave).
+Teaching note: Target/Eased are APPROACH patterns — right for a boss entry or a hover that must be shot,
+wrong for an enemy whose whole job is to fly past the player. The pattern enum is data (§2.8), so this fix
+lives in the assets and needs no recompile of behaviour.

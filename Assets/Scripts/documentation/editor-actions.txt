@@ -870,3 +870,28 @@ a) Shoot one enemy with several bullets: Score +50 exactly once.
 b) Die: ship vanishes, ONE ship respawns, Lives 3→2, and the respawned ship CAN be killed again after the
    blink ends (that is the IsInvulnerable fix — a ship that never takes damage means the flag stuck).
 c) Lose all lives: Game Over shows and the playfield behind it is empty.
+
+-------------------------------------------------------------------------------
+ROUND 13 — enemies that stopped moving and blocked the next wave (asset values only)
+-------------------------------------------------------------------------------
+Cause: DropperMovement and FalconMovement both used pattern "Target", which moves to a destination and then
+HOLDS FOREVER. The dropper's offset was -24 at speed 2.5, so it parked just below the visible bottom — alive,
+uncountable as off-screen, and impossible to shoot; the falcon parked after ~1.5s mid-screen. Wave pacing waits
+for every gameplay object to leave play, so a parked enemy stalls the next wave until the stuck-recycle guard
+(20s) cleans it up — that is the "random" delay you saw.
+
+WHAT CHANGED (no code):
+- Assets/Scripts/ScriptableObjects/DropperMovement.asset → pattern Straight (keeps direction 0,-1 speed 2.5).
+- Assets/ScriptableObjects/EnemyMovement/FalconMovement.asset → pattern Sine, amplitude 2.6, frequency 0.9.
+
+WHAT TO DO IN THE EDITOR:
+1. Stop Play, click Unity so it reimports the two assets (no script compile needed for this change).
+2. Optional check: select Assets/Scripts/ScriptableObjects/DropperMovement.asset and confirm Movement Pattern
+   = Straight; then FalconMovement.asset = Sine with Amplitude 2.6, Frequency 0.9. Do not press Save; just
+   confirm Unity shows the same numbers I wrote.
+3. Play in Main.unity → New Game → difficulty → Start, and watch a few waves: no enemy should sit motionless
+   inside the view, and waves should follow one after another without a long pause.
+4. Report any Console line "'<name>' stayed on screen WITHOUT MOVING for 20s — recycling …". If it appears in
+   a normal wave, an enemy is still parking and I need its name to find which movement asset it uses.
+NOTE: the Boss intentionally keeps Target/Eased entry + Patrol hover — it is meant to hold position and be
+killed, and boss-fight pacing waits for its death on purpose.

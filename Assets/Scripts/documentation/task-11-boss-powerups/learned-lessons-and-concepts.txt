@@ -39,3 +39,17 @@ TASK 11 — Boss, roster, drops, bombs, obstacles · What to learn (concepts)
 8. Screen-clear bomb iteration over the pool
    - Enumerating active pooled objects (objectPrefabs keys where activeSelf && is Enemy) reuses the pool's
      reverse map — a good example of why that second Dictionary exists (task-7 review item!).
+
+## Movement patterns split into TRAVEL and HOLD (round 13 lesson)
+MovementPatterns has five pure functions, and the distinction that matters for wave pacing:
+- Straight / Sine / Patrol keep producing a NEW position every frame — the object always moves.
+- Target / Eased converge to a destination and then return that same position forever (k is clamped to 1).
+A "hold" enemy inside the view is not a bug in the mover, it is a design decision: something parked on screen
+must be killable, or pacing must not wait for it. Droppers are meant to fly past and die or exit, so they want
+Straight; an enemy that hovers to shoot would need Target PLUS a rule that stops the wave from waiting on it.
+Why this shows up as "the next wave never comes": EnemyWavePlayer waits until no gameplay object (Enemy /
+Obstacle / Collectable) is active or on screen, so one parked enemy holds the whole sequence. The stuck guard
+(stuckRecycleSeconds on each prefab) is a safety net that recycles motionless visible enemies after 20s — a net
+is not a design, hence the random-feeling stalls.
+Rule to remember: when you pick a pattern for an enemy, ask "how does this object LEAVE play?" Every pooled
+object needs an exit: it flies past an edge (Straight/Sine), gets killed, or is force-recycled on purpose.

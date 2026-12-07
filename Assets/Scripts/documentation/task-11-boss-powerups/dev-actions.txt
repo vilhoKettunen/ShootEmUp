@@ -90,3 +90,12 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - [x] Boss.prefab root scale 1.2 -> 1: with a 2.44x7.48 sprite the boss was ~2.9 x 8.9 world units —
       nearly a third of the 30-unit view height, and its collider half-width ate most of the patrol
       band (±23.5 instead of ±26). Gameplay sprites are authored at scale 1 like every other prefab.
+
+## Update 2026-12-07 round 13 — parked enemies fixed in the movement assets
+- [x] DropperMovement.asset: pattern Target(2) → Straight(0). It now descends continuously and recycles at
+      the bottom edge instead of parking below the visible field.
+- [x] FalconMovement.asset: pattern Target(2) → Sine(1), amplitude 2.6, frequency 0.9 — descending wiggle.
+- [ ] Play-test: no enemy should sit still inside the view; waves should follow without a ~20s stall and the
+      Console should show NO "'...' stayed on screen WITHOUT MOVING for 20s" lines during normal waves.
+- [ ] Open both assets in the Inspector afterwards to confirm Unity kept the values (pattern dropdown =
+      Straight / Sine) — asset edits made outside Unity are reimported on focus.
