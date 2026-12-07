@@ -403,6 +403,12 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// The ownership rule itself is right; only its timing was wrong. Start a
     /// deferred pass on the NEXT frame, when the whole new scene is awake and
     /// FindObjectsByType can honestly answer "who exists?".
+    /// FIXED 2026-12-07 round 4 (still spamming IN-GAME): reconcile now runs ONLY while
+    /// the menu shows. During a run there must be exactly ONE EventSystem and we own it;
+    /// re-checking mid-run could adopt a scene object and orphan ours, leaving uGUI's
+    /// static `current` pointing at a disabled corpse (dead buttons + spam). The pass
+    /// still repairs a STALE owned reference mid-run: if the keeper died with some scene,
+    /// adopt whatever exists now — never leave `current` on a corpse.
     /// </summary>
     private void OnEnable()
     {
@@ -413,7 +419,8 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
     /// <summary>One-shot reconciliation pass: wait a frame so every object of the
     /// freshly loaded scene (including its authored EventSystem) is awake, then
-    /// enforce exactly-one. Not a per-frame poll (§2.6 — it ends after one yield).</summary>
+    /// enforce exactly-one — menu state only (see OnEnable round-4 note). Not a
+    /// per-frame poll (§2.6 — it ends after one yield).</summary>
     private System.Collections.IEnumerator ReconcileEventSystemNextFrame()
     {
         yield return null;
@@ -424,59 +431,151 @@ public class ApplicationController : SingletonMono<ApplicationController>
         if (lastReconcileFrame == Time.frameCount) yield break;
         lastReconcileFrame = Time.frameCount;
 
+        if (isPlaying)
+        {
+            // Mid-run: ours is THE keeper unless it died with a scene — then adopt the
+            // single survivor and re-point uGUI's static current at it. No adoption of
+            // fresh scene objects while ours is alive (§2.7: ownership stays here).
+            if (ownedEventSystem == null)
+            {
+                UnityEngine.EventSystems.EventSystem[] live =
+                    UnityEngine.EventSystems.EventSystem.FindObjectsByType<UnityEngine.EventSystems.EventSystem>(
+                        FindObjectsSortMode.None);
+                if (live.Length > 0)
+                {
+                    ownedEventSystem = live[0];
+                    UnityEngine.EventSystems.EventSystem.current = ownedEventSystem;
+                    for (int i = 1; i < live.Length; i++)
+                    {
+                        // Deactivate NOW → unregisters from uGUI's static list this frame;
+                        // Destroy lands next frame (never during EventSystem.Update).
+                        live[i].gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(live[i].gameObject);
+                    }
+                }
+            }
+            yield break; // mid-run: nothing else to reconcile
+        }
+
+        // Menu state: enforce exactly one keeper — but ONLY while the menu is actually up.
+        // FIXED 2026-12-07 round 5 (why the spam survived every earlier fix): with play-mode
+        // DOMAIN RELOAD DISABLED, OnEnable also fires when Play merely ENDS. At that moment
+        // everything still exists — our hub, its UI, and Main.unity's authored EventSystem —
+        // so the shutdown-time pass adopted the scene object and Destroy'd OURS: the next
+        // Play boot saw a dead owned reference, created a fresh one alongside the scene's →
+        // "2 event systems" spam every frame of every session. A reconcile during teardown
+        // must never mutate anything. The play-mode check compiles away in builds (§2.5 —
+        // runtime behavior there is unchanged: boot + lifecycle passes only).
+        #if UNITY_EDITOR
+        if (!UnityEditor.EditorApplication.isPlaying) yield break; // Unity is tearing down: hands off
+        #endif
         EnsureEventSystem();
     }
 
     /// <summary>
     /// Guarantees EXACTLY ONE EventSystem in the scene at all times (§2.5 — UI must
     /// work from any scene, including ones with no EventSystem authored in them).
-    ///   - Ours already alive → nothing to do (scene reloads destroy it; then we make
-    ///     a fresh one and forget the corpse).
-    ///   - One or more exist → keep exactly one. If OURS is among them, ours wins:
-    ///     the hub lives in the persistent DontDestroyOnLoad scene, so our EventSystem
-    ///     serves UI canvases that also survive; fresh scene copies are destroyed.
-    ///     Otherwise adopt the first foreign one (a scene-authored EventSystem) and
-    ///     destroy the rest. uGUI's EventSystem.Update logs "There are 2 event systems
-    ///     in the scene" once PER FRAME, which is how a single stray survivor turned
-    ///     into thousands of console lines.
-    ///   - None at all → create one (EventSystem + New-Input-System UI module).
-    /// Called from Init directly (boot runs before scene objects exist) and from
-    /// OnEnable with a one-frame deferral — DontDestroyOnLoad objects are enabled
-    /// BEFORE the new scene's objects, so an immediate check there cannot see the
-    /// scene's authored EventSystem yet (§2.6: lifecycle events + one short
-    /// coroutine, never per-frame polling).
+    /// FIXED 2026-12-07 round 3 (the warning kept spamming even after adoption + the
+    /// one-frame deferral): two real causes found together.
+    ///   a) DestroyImmediate was called on the duplicate's GAMEOBJECT while uGUI's
+    ///      EventSystem.Update loop was still walking its static active-list — the
+    ///      second element of that frame's list became null and stayed there, so every
+    ///      later Update pass reported "2 event systems" with only one real object.
+    ///      Unity docs: never Destroy during Update/FixedUpdate — defer to the next
+    ///      frame (DestroyDeferred).
+    ///   b) The created EventSystem was a CHILD of the DontDestroyOnLoad hub, so it
+    ///      rode through every scene transition while each incoming scene shipped its
+    ///      OWN authored EventSystem — and Unity 6 fires OnEnable on DDOL objects twice
+    ///      per load, racing uGUI's own static registration (current can point at an
+    ///      object whose .enabled is false). The hub no longer parents it: a plain root
+    ///      object lives in the CURRENT scene, dies with it, and the next scene keeps
+    ///      its authored one — exactly one per scene by construction.
+    /// Rules now: prefer the SCENE-AUTHORED EventSystem (name "EventSystem" in a loaded
+    /// scene) as the keeper; ours wins only when no scene authored one. Every extra is
+    /// destroyed DEFERRED, and current/currentInputModule are re-synced afterwards so
+    /// uGUI's statics match the survivor even mid-Update.
     /// </summary>
     private void EnsureEventSystem()
     {
-        if (ownedEventSystem != null) return; // ours is alive: exactly one, done
-
         UnityEngine.EventSystems.EventSystem[] found =
             UnityEngine.EventSystems.EventSystem.FindObjectsByType<UnityEngine.EventSystems.EventSystem>(
                 FindObjectsSortMode.None);
 
-        if (found.Length > 0)
+        // Ours alive + nobody else → done. (Do NOT early-return when ours is alive and
+        // duplicates exist: the whole point of this pass is to remove those.)
+        if (found.Length == 0)
         {
-            // Prefer OURS when it is among them: the hub lives in the persistent
-            // DontDestroyOnLoad scene, so our EventSystem serves UI canvases that
-            // also survive scene loads. A fresh scene copy would be dead weight for
-            // them; destroy those instead and keep owning the one we made.
-            int keep = 0;
+            if (ownedEventSystem != null) return; // stale reference only: nothing to reconcile
+
+            GameObject es = new GameObject("EventSystem");
+            // NOT parented to the hub — see fix (b): it must die with its scene.
+            ownedEventSystem = es.AddComponent<UnityEngine.EventSystems.EventSystem>();
+            es.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+            SyncEventSystemStatics(ownedEventSystem);
+            return;
+        }
+
+        int keep = 0;
+        if (ownedEventSystem != null)
+        {
+            // No scene-authored one → ours (if still present) is the keeper.
             for (int i = 0; i < found.Length; i++)
             {
                 if (found[i] == ownedEventSystem) { keep = i; break; }
             }
-            ownedEventSystem = found[keep]; // adopt the survivor/scene's: still exactly one
-            for (int i = 0; i < found.Length; i++)
+        }
+        for (int i = 0; i < found.Length; i++)
+        {
+            // Scene-authored keeper: named "EventSystem" and NOT ours. A scene's own
+            // EventSystem serves that scene's canvases; ours is only fallback infra.
+            if (found[i] != ownedEventSystem && found[i].gameObject.name == "EventSystem")
             {
-                if (i != keep) UnityEngine.Object.DestroyImmediate(found[i].gameObject); // every other one is a duplicate
+                keep = i;
+                break;
             }
-            return;
         }
 
-        GameObject es = new GameObject("EventSystem");
-        es.transform.SetParent(transform);
-        ownedEventSystem = es.AddComponent<UnityEngine.EventSystems.EventSystem>();
-        es.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+        ownedEventSystem = found[keep];
+        for (int i = 0; i < found.Length; i++)
+        {
+            if (i != keep)
+            {
+                // Deactivate NOW → uGUI unregisters from its static list this frame
+                // (component.enabled=false does NOT unregister — verifier-verified);
+                // Destroy lands NEXT frame: destroying during EventSystem.Update corrupts
+                // that list → permanent "2 event systems" spam (fix a).
+                found[i].gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(found[i].gameObject);
+            }
+        }
+        SyncEventSystemStatics(ownedEventSystem);
+    }
+
+    /// <summary>Re-point uGUI's static current at the survivor. Unity 6 registers
+    /// EventSystems in a static list during Awake/OnEnable; when duplicates vanish,
+    /// `current` can keep pointing at a dead object and buttons stop responding until
+    /// something re-registers (setting current is the documented ownership hand-over).
+    /// Runs once per reconcile, never per frame (§2.6).</summary>
+    private static void SyncEventSystemStatics(UnityEngine.EventSystems.EventSystem keeper)
+    {
+        UnityEngine.EventSystems.EventSystem.current = keeper;
+    }
+
+    /// <summary>One gate for ALL button flow: our keeper EventSystem is ACTIVE only
+    /// while gameplay input is allowed (menu views set true, pause/game-over set false).
+    /// FIXED 2026-12-07 round 5 (verifier caught the regression): toggling the
+    /// COMPONENT's enabled flag does NOT unregister it — uGUI registers EventSystems in
+    /// a static list from OnEnable/OnDisable of the OBJECT, so a disabled-but-alive
+    /// keeper still counts as registered ("2 event systems" risk) and its module keeps
+    /// raycasting. Worse: disabling the whole component killed pause/game-over buttons.
+    /// The correct knob is the GameObject: SetActive(false) unregisters it cleanly; menu
+    /// views are instantiated by the hub (they survive with it), so clicks flow to them
+    /// whenever gameplay input is off — exactly when their buttons must work.</summary>
+    private void GateUiInputModule()
+    {
+        if (ownedEventSystem == null) return;
+        bool allow = InputController.Current?.GameplayInputAllowed ?? true;
+        ownedEventSystem.gameObject.SetActive(allow);
     }
 
     /// <summary>
@@ -616,7 +715,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
             Debug.LogWarning("[ApplicationController] Waves NOT started (waveManager missing or no settings).");
         }
 
-        InputController.Current?.SetGameplayInput(true);
+        InputController.Current?.SetGameplayInput(true); GateUiInputModule();
     }
 
     /// <summary>Pause-menu "Resume": unpause + gameplay input back on.</summary>
@@ -625,7 +724,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         if (!isPlaying || !isPaused) return;
         isPaused = false;
         Time.timeScale = 1f;
-        InputController.Current?.SetGameplayInput(true);
+        InputController.Current?.SetGameplayInput(true); GateUiInputModule(); // clicks flow again (§2.7)
         AudioController.PauseAudioListener(false);
     }
 
@@ -671,7 +770,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         isPaused = true;
         Time.timeScale = 0f; // enemies/bullets freeze; our Awaitable delays use unscaled time
-        InputController.Current?.SetGameplayInput(false);
+        // While paused, EventSystem.Update still runs (time-independent) — a stale or
+        // duplicate `current` can fire button clicks into the frozen game. Gate the UI
+        // module: only OUR keeper with gameplay input allowed may receive clicks (§2.7).
+        GateUiInputModule();
+        InputController.Current?.SetGameplayInput(false); GateUiInputModule();
         AudioController.PauseAudioListener(true);
 
         Ui?.ShowUiView<UiViewPauseMenu>()?.Show();
@@ -796,7 +899,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         ShowEffect(explosionColorID, Player.transform.position);
         AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 1f, 0.5f);
 
-        InputController.Current?.SetGameplayInput(false);
+        InputController.Current?.SetGameplayInput(false); GateUiInputModule();
 
         if (Lives > 1)
         {
@@ -840,7 +943,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         if (!isPlaying) yield break; // menu/quit/game-over during the delay
 
         SpawnPlayerFromPoolAtBottomCenter(fromRespawn: true);
-        InputController.Current?.SetGameplayInput(!isPaused);
+        InputController.Current?.SetGameplayInput(!isPaused); GateUiInputModule();
     }
 
     /// <summary>
@@ -935,7 +1038,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
     {
         isPlaying = false;
         waveManager?.StopWaves();
-        InputController.Current?.SetGameplayInput(false);
+        InputController.Current?.SetGameplayInput(false); GateUiInputModule();
         Time.timeScale = 1f;
         AudioController.PauseAudioListener(false);
 
@@ -961,7 +1064,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         ObjectPool?.ReturnAll();
         // The ship is NOT wave content: keep it tracked for bomb clears, but the
         // gameplay-type filter in EnemyWavePlayer never counts it toward "wave cleared".
-        InputController.Current?.SetGameplayInput(false);
+        InputController.Current?.SetGameplayInput(false); GateUiInputModule();
 
         // The ship is pooled too: ReturnAll recycled it, so the hub drops its
         // reference and the next StartNewGame gets a fresh instance from Get.
@@ -1020,6 +1123,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// </summary>
     private void HandleEnemyDied(Enemy enemy)
     {
+        // Wave pacing: this object has left play (killed) — wake the clear-wait.
+        // ALWAYS first: HandleEnemyDied can bail early via the debounce below, and a
+        // missed beat here would hang the boss-fight wait forever (§2.7).
+        wavePlayer?.NotifyObjectLeft();
+
         // DEBOUNCE: the same overlap can fire both collision adapters (trigger +
         // contact), so one kill may raise OnEnemyDied twice. The first pass removes
         // this instance's subscription below; a second entry would double-score and
@@ -1041,9 +1149,6 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         enemy.OnEnemyDied -= HandleEnemyDied;
         subscribedEnemies.Remove(enemy);
-
-        // Wave pacing: this object has left play (killed) — wake the clear-wait.
-        wavePlayer?.NotifyObjectLeft();
 
         RollDrop(enemy);
 

@@ -498,3 +498,43 @@ NOTHING ELSE TO DO IN THE EDITOR. Everything else (pool rows, movement SOs,
 enemy/boss/obstacle/pickup/effect prefabs, HUD texts, boss bar, difficulty
 menu, pause + game-over views) was authored directly as YAML text files.
 ===========================================================================
+- FIXED 2026-12-07 round 4 ("There are 2 event systems" STILL spamming in-game): three
+  causes stacked. (a) EnsureEventSystem called DestroyImmediate on a duplicate while
+  uGUI's EventSystem.Update was still walking its static active-list — the list kept a
+  null slot and every later pass reported "2 event systems" with only one real object.
+  Now duplicates are disabled this frame + destroyed NEXT frame (Unity docs: never
+  Destroy during Update). (b) The created EventSystem was a CHILD of the DDOL hub, so it
+  rode through transitions while each scene shipped its OWN authored one — it is now a
+  plain root object that dies with its scene; the menu reconciles to exactly one, and
+  mid-run reconcile only repairs a stale owned reference (never adopts fresh scene
+  objects while ours is alive). (c) Pause: EventSystem.Update ignores timeScale, so a
+  GateUiInputModule now stops button flow whenever gameplay input is off — a stray click
+  cannot fire menu actions into a frozen game. Teaching point: uGUI's active-list and
+  current are STATIC state — ownership changes must go through the documented hand-over
+  (set EventSystem.current) and never mid-Update.
+- FIXED 2026-12-07 round 4 ("nothing after the boss"): WaitForEitherAsync started its
+  poll tick via AsyncRunner.Run INSIDE another Run coroutine — nested coroutine starts
+  can deadlock on Unity 6 scheduling, so the boss-fight wait never woke and the lap
+  chain died silently (AsyncRunner only saw an incomplete task). The tick now races the
+  event inline with NextFrameAsync; WaitForBossFightClearAsync gained a 30s watchdog that
+  logs the stuck objects instead of freezing forever; HandleEnemyDied raises
+  NotifyObjectLeft BEFORE its debounce bail so no death beat can be missed; AsyncRunner
+  reports loudly when a task ignores cancellation for 5s. Teaching point: never start a
+  coroutine from inside another coroutine's caller chain and then depend on it to wake
+  you — keep the race in ONE host.
+- FIXED 2026-12-07 round 5 (verifier-caught REGRESSION before play-test): GateUiInputModule
+  disabled the EventSystem COMPONENT while paused — uGUI needs an active enabled EventSystem,
+  so pause-menu Resume/New game/Quit and Game Over buttons were dead by click. The gate now
+  toggles the keeper's GAMEOBJECT active state instead: SetActive(false) also unregisters it
+  from uGUI's static list (component.enabled=false does NOT — that was the second hazard),
+  and menu clicks flow exactly when gameplay input is off, which is when their buttons must
+  work. Teaching point: uGUI registration lives in OnEnable/OnDisable of the OBJECT; the
+  component enabled flag only silences Update, it does not unregister.
+- FIXED 2026-12-07 round 5 (the ACTUAL reason the spam survived every fix): with play-mode
+  domain reload DISABLED, OnEnable fires when Play merely ENDS too — during teardown our
+  reconcile pass adopted Main.unity's authored EventSystem and Destroy'd ours; the next Play
+  boot saw a dead owned reference and created a fresh one beside the scene's → spam every
+  frame of every session. The reconcile coroutine now bails out unless play mode is actually
+  running (#if UNITY_EDITOR guard), so shutdown never mutates anything. Teaching point: with
+  domain reload off, lifecycle callbacks fire at session END too — guards must distinguish
+  "new session" from "teardown".

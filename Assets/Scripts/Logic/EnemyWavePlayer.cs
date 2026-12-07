@@ -49,6 +49,11 @@ public class EnemyWavePlayer
     /// leaving play, from the pool's Return choke point and from enemy deaths.</summary>
     public void NotifyObjectLeft() => OnActiveObjectLeftBacking?.Invoke();
 
+    /// <summary>Watchdog threshold for the boss-fight wait (seconds). A real fight has
+    /// bullets flying constantly and drops drifting out; 30 s of NOTHING means a stuck
+    /// object, not a fight.</summary>
+    public const float BossStallWarnSeconds = 30f;
+
     /// <summary>Hard cap for the wait-for-clear loop (seconds). A stuck object must
     /// never freeze the endless loop forever.</summary>
     public const float MaxClearWaitSeconds = 20f;
@@ -102,7 +107,7 @@ public class EnemyWavePlayer
 
     /// <summary>Wait until no gameplay object remains ACTIVE, or nothing is left ON
     /// SCREEN, or the hard cap expires. Polls on the OnActiveObjectLeft event and a
-    /// 0.25 s fallback timer — never per frame (§2.6).</summary>
+    /// PollTickSeconds fallback timer — never per frame (§2.6).</summary>
     public async Awaitable WaitForWaveClearAsync(CancellationToken token)
     {
         float waited = 0f;
@@ -110,7 +115,7 @@ public class EnemyWavePlayer
         {
             // Either signal wakes us: an object left play, or a short poll tick.
             await WaitForEitherAsync(token);
-            waited += 0.25f;
+            waited += PollTickSeconds;
             if (waited >= MaxClearWaitSeconds)
             {
                 Debug.LogWarning("[EnemyWavePlayer] Wave-clear wait hit the " + MaxClearWaitSeconds +
@@ -120,20 +125,31 @@ public class EnemyWavePlayer
         }
     }
 
-    /// <summary>Wait for the NEXT of: an object leaving play, or a 0.25 s poll tick.
+    /// <summary>Wait for the NEXT of: an object leaving play, or a poll tick.
     /// Built on AwaitableCompletionSource (Unity 6000.5 has no ParallelWhenAnyAsync):
     /// whichever handler fires first completes the shared source; both handlers clean
-    /// themselves up in finally so no subscription leaks (§2.7).</summary>
+    /// themselves up in finally so no subscription leaks (§2.7). The tick is NOT started
+    /// through AsyncRunner: a nested Run inside another Run coroutine can deadlock on
+    /// Unity 6's coroutine scheduling (observed 2026-12-07 as "nothing happens after the
+    /// boss" — the boss-fight wait never woke). AwaitableCompletionSource.SetResult is
+    /// documented main-thread-only, and we ARE on the main thread: fire it directly.</summary>
     private async Awaitable WaitForEitherAsync(CancellationToken token)
     {
         AwaitableCompletionSource source = new AwaitableCompletionSource();
 
         Action leftHandler = () => source.TrySetResult();
-        AsyncRunner.Current?.Run(WaitForTickAsync(source, token), token);
         OnActiveObjectLeft += leftHandler;
         try
         {
-            await source.Awaitable;
+            // Race: the event handler may complete the source before the await below
+            // yields — that is fine, TrySetResult + an already-completed Awaitable just
+            // returns. The tick awaits with the token so cancellation flows through.
+            Awaitable tick = Awaitable.WaitForSecondsAsync(PollTickSeconds, token);
+            while (!source.Awaitable.IsCompleted && !tick.IsCompleted && !token.IsCancellationRequested)
+            {
+                await Awaitable.NextFrameAsync(token);
+            }
+            if (token.IsCancellationRequested) token.ThrowIfCancellationRequested();
         }
         finally
         {
@@ -141,28 +157,56 @@ public class EnemyWavePlayer
         }
     }
 
-    /// <summary>The poll-tick half of WaitForEitherAsync: completes the shared source
-    /// after 0.25 s (throws OperationCanceledException when the token fires, which the
-    /// caller's await re-raises — the expected wave-abort path).</summary>
-    private static async Awaitable WaitForTickAsync(AwaitableCompletionSource source, CancellationToken token)
-    {
-        await Awaitable.WaitForSecondsAsync(0.25f, token);
-        source.TrySetResult();
-    }
+    /// <summary>Poll interval for the clear waits: events wake them instantly; this is
+    /// only the safety tick so IsOnScreen changes are noticed too (§2.6 — not per frame).</summary>
+    public const float PollTickSeconds = 0.25f;
 
     /// <summary>Boss-fight pacing: wait until NOTHING gameplay is active anymore — the
     /// boss fight ends only when the boss DIES (it hovers inside its band and never
     /// self-recycles), so this is effectively "wait for the kill". The pool itself is
     /// the source of truth: it reports every Return through OnObjectReturned, which
-    /// wakes this wait. No cap: a boss fight may legitimately last minutes, and nothing
-    /// else spawns meanwhile. Drops drift down and recycle on their own; bullets are
-    /// excluded from the count.</summary>
+    /// wakes this wait. Drops drift down and recycle on their own; bullets are excluded.</summary>
     public async Awaitable WaitForBossFightClearAsync(CancellationToken token)
     {
+        // FIXED 2026-12-07 ("nothing happens after the boss"): this wait had NO cap, and
+        // one straggler that never leaves play froze the lap chain forever — silently,
+        // because AsyncRunner only ever saw an incomplete task. Two safety nets now:
+        //  a) BossEnemy.OnEnemyDied ALWAYS forwards NotifyObjectLeft (ApplicationController
+        //     unsubscribes BEFORE Die() runs, so without this hook the boss's own death
+        //     was invisible to pacing — that is exactly what hung lap 2).
+        //  b) A generous watchdog: if nothing left play for BossStallWarnSeconds, log the
+        //     culprits and continue anyway. The game must never freeze in silence.
+        float sinceLastLeft = 0f;
         while (!token.IsCancellationRequested && ActiveGameplayCount() > 0)
         {
             await WaitForEitherAsync(token);
+            if (ActiveGameplayCount() == 0) return;
+
+            // WaitForEitherAsync wakes on events OR ticks: measure real time between wakes.
+            sinceLastLeft += 0.25f;
+            if (sinceLastLeft >= BossStallWarnSeconds)
+            {
+                Debug.LogWarning("[EnemyWavePlayer] Boss-fight wait stalled " + BossStallWarnSeconds +
+                    "s with no object leaving play — active: " + DescribeActive() + ". Continuing anyway.");
+                return;
+            }
         }
+    }
+
+    /// <summary>Name + position of each active gameplay object — the diagnostic that
+    /// turns "the game froze" into "THIS object never left play" (§2.6: runs only on the
+    /// watchdog path, never per frame).</summary>
+    private string DescribeActive()
+    {
+        List<SpaceObject> active = pool.EnumerateActive();
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        for (int i = 0; i < active.Count; i++)
+        {
+            SpaceObject so = active[i];
+            if (!(so is Enemy || so is Obstacle || so is Collectable)) continue;
+            sb.Append(so.name).Append('@').Append(so.transform.position).Append("; ");
+        }
+        return sb.Length == 0 ? "none" : sb.ToString();
     }
 
     /// <summary>

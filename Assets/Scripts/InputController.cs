@@ -171,6 +171,11 @@ public class InputController : SingletonMono<InputController>
         }
     }
 
+    /// <summary>Snapshot of the gameplay-input switch (true = actions enabled).
+    /// ApplicationController reads it to gate the UI input module on state changes —
+    /// never a per-frame poll (§2.6).</summary>
+    public bool GameplayInputAllowed { get; private set; } = true;
+
     /// <summary>
     /// Turn gameplay input on/off without touching the Pause action.
     /// Called by ApplicationController: off while paused / in menus / dead,
@@ -179,6 +184,8 @@ public class InputController : SingletonMono<InputController>
     /// </summary>
     public void SetGameplayInput(bool enabled)
     {
+        GameplayInputAllowed = enabled; // snapshot for the UI gate (see above)
+
         // Cached once in OnEnable — no lookup per toggle (§2.6). enabled is a
         // read-only property on InputAction: Enable()/Disable() are the API.
         if (moveAction != null) { if (enabled) moveAction.Enable(); else moveAction.Disable(); }

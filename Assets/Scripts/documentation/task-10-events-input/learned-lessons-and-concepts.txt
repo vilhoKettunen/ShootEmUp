@@ -50,3 +50,33 @@ beside ours → per-frame warning.
   if another pass already ran this frame. At most one reconcile per frame makes double enables inert.
 - Teaching point: when a lifecycle-driven fix "doesn't work", test the assumption of HOW OFTEN
   the callback fires — editor behavior (domain reload off, DDOL double enable) is part of the bug.
+
+## 2026-12-07 lesson: uGUI EventSystem is STATIC state, not a scene object
+EventSystem keeps a static active-list and a static current. Destroying an entry while
+Update() walks that list corrupts it permanently (the warning then spams with only one
+real object). Rules learned: disable first, Destroy next frame; hand ownership over by
+setting EventSystem.current explicitly; reconcile on lifecycle events ONLY (menu state),
+never mid-run adoption. And timeScale=0 does NOT stop EventSystem.Update — gate the input
+module yourself if clicks must not reach a paused game.
+
+## 2026-12-07 lesson: one host for an async race
+AwaitableCompletionSource + a poll tick raced through a NESTED AsyncRunner.Run (a
+coroutine started from inside another coroutine's chain) never woke on Unity 6 — the
+boss-fight wait hung and, because AsyncRunner only ever saw an incomplete task, nothing
+was logged. Fix: run the race inline in the waiting coroutine (NextFrameAsync loop), and
+make hosts LOUD when a task ignores cancellation past a cap. Silent hangs are worse than
+crashes: every unbounded wait needs a watchdog that names the stuck objects.
+
+## 2026-12-07 lesson: OnEnable fires at Play-mode TEARDOWN when domain reload is off
+With play-mode domain reload disabled, ending Play runs OnEnable/OnDisable on surviving
+objects — a lifecycle-driven "reconcile" pass that destroys/adopts objects must check
+EditorApplication.isPlaying (editor-only) or it corrupts state between sessions. That was
+the real root cause of the persistent "2 event systems" spam: the shutdown pass adopted
+the scene's EventSystem and destroyed ours, so every NEXT session booted with two.
+
+## 2026-12-07 lesson: enabled=false is not unregistration
+uGUI's static EventSystem list is maintained by OnEnable/OnDisable of the GameObject;
+toggling component.enabled only skips Update. To remove an EventSystem from consideration:
+SetActive(false) (unregisters immediately) + Destroy next frame (never during Update).
+And never disable the ONLY EventSystem while buttons must still respond — pause/game-over
+menus need it alive. Gate on gameplay state, not on existence.

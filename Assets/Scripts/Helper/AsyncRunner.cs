@@ -31,9 +31,34 @@ public class AsyncRunner : SingletonMono<AsyncRunner>
         // whose OperationCanceledException was still pending, so Awaitable never
         // reached IsCompletedSuccessfully and Unity logged "task failed" (observed on
         // StopWaves during game over). Cancellation is an expected exit: drain it here.
-        while (!task.IsCompleted)
+        // FIXED 2026-12-07 ("nothing happens after the boss"): a task that never
+        // completes kept this coroutine spinning forever and swallowed its exception —
+        // the lap chain died SILENTLY one frame after the boss fight, so no lap 2 ever
+        // started. Now: bounded drain + loud error when a task is stuck past the cap.
+        const float DrainCapSeconds = 5f; // generous: completion normally takes ≤1 frame
+        float waited = 0f;
+        while (!task.IsCompleted && !token.IsCancellationRequested)
         {
-            yield return null; // wait one frame on the main thread
+            yield return null;
+            waited += Time.unscaledDeltaTime;
+        }
+
+        if (token.IsCancellationRequested && !task.IsCompleted)
+        {
+            // Cancelled but the exception is still pending: give it a few frames, then
+            // report — a chain that ignores cancellation forever is a bug we must SEE.
+            float extra = 0f;
+            while (!task.IsCompleted && extra < DrainCapSeconds)
+            {
+                yield return null;
+                extra += Time.unscaledDeltaTime;
+            }
+            if (!task.IsCompleted)
+            {
+                Debug.LogError("[AsyncRunner] Task ignored cancellation for " + DrainCapSeconds +
+                    "s — abandoning it. A loop is awaiting something that never completes.");
+                yield break;
+            }
         }
 
         try

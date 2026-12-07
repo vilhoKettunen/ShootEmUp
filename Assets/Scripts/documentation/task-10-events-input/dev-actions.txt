@@ -64,3 +64,12 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
       master: code + PoolSpaceObjects.asset + materials kept OUR working versions (the remote
       side is the pre-fix state); docs merged with both histories preserved.
 - [ ] Boss stays on screen + patrols horizontally → see boss fix entry in editor-actions.txt.
+
+## Update 2026-12-07 round 4 — event-system spam + silent boss-fight hang fixed
+- [x] Duplicates: disable this frame, Destroy NEXT frame (never during EventSystem.Update).
+- [x] Created EventSystem no longer parented to the DDOL hub — dies with its scene.
+- [x] Reconcile gated to menu state; mid-run only repairs a stale owned reference.
+- [x] GateUiInputModule: button flow follows SetGameplayInput (pause can't fire clicks). §2.7.
+- [x] WaitForEitherAsync race runs inline (no nested coroutine); boss wait has a 30s
+      watchdog that logs stuck objects; NotifyObjectLeft fires before HandleEnemyDied's
+      debounce bail. AsyncRunner reports tasks ignoring cancellation past 5s.
