@@ -1,4 +1,4 @@
-===========================================================================
+﻿===========================================================================
 TASK 10 — Events, InputController, game state · What to learn (concepts)
 ===========================================================================
 
@@ -38,22 +38,6 @@ TASK 10 — Events, InputController, game state · What to learn (concepts)
    - `if (Lives > 0) { Lives--; ... } else GameOver()` — starting at 3, the player dies on the 4th death.
      Correct: decrement first, then check > 0. Being able to spot + explain this is exactly "code
      understanding" (20% of final grade).
-
-## 2026-12-07 field lesson: lifecycle ORDER is a bug surface (EventSystem spam)
-Symptom: "There are 2 event systems in the scene…" logged EVERY frame after the first
-scene transition, even though EnsureEventSystem() supposedly kept exactly one.
-- Unity's activation order during scene load: DontDestroyOnLoad objects are enabled
-  BEFORE the new scene's own objects. Our hub's OnEnable therefore ran while the scene's
-  authored EventSystem did not exist yet → we created ours → a frame later the scene's
-  woke up beside it → uGUI's editor-only check in EventSystem.Update warns once per frame.
-- Checks that enumerate "who exists in the world" must run AFTER the world exists. Fix:
-  OnEnable defers its reconciliation by one frame (coroutine yield return null), then
-  FindObjectsByType honestly sees both candidates and we keep exactly one (ours wins —
-  it serves the surviving UI canvases; foreign copies are DestroyImmediate'd).
-- Init() keeps a DIRECT call: boot runs at RuntimeInitializeOnLoadMethod BEFORE any scene
-  object exists, so creating ours there is correct; the deferred pass then adopts/destroys
-  whatever the scene brought. Teaching point: same code, different lifecycle moment,
-  different truth — reason about WHEN a check runs, not only what it checks.
 
 ## 2026-12-07 field lesson 2: lifecycle callbacks can fire MULTIPLE times per transition
 Round 1 deferred reconciliation by one frame; the warning STILL spammed. Unity 6 fires

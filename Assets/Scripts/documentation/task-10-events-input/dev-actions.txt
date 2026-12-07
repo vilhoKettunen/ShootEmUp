@@ -1,4 +1,4 @@
-TASK 10 — Events, InputController, game state machine · Dev Actions
+﻿TASK 10 — Events, InputController, game state machine · Dev Actions
 STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 
 ## Teacher's brief (10.md) — compliance notes
@@ -51,21 +51,16 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - Lives 0 -> Game Over view; New Game restarts clean (pool ReturnAll verified).
 - Console clean booting Main AND any other scene (§2.5).
 
-## Update 2026-12-07 — EventSystem duplicate spam fixed (timing, not logic)
-- [x] Diagnosis: OnEnable of the DontDestroyOnLoad hub fires BEFORE the incoming scene's
-      authored EventSystem exists → we created ours → scene's woke beside it → per-frame
-      "There are 2 event systems in the scene" warning.
-- [x] Fix: OnEnable defers EnsureEventSystem by one frame (coroutine); reconciliation now
-      PREFERS our surviving EventSystem over fresh scene copies and destroys the rest with
-      DestroyImmediate; a reconcileQueued flag prevents racing coroutines. Init keeps the
-      direct call (boot precedes scene objects). Compile harness: 0 errors.
-- [ ] Play-test twice back-to-back (menu → difficulty → Start, then die/restart): the
-      warning must not appear at all; buttons still clickable in every scene.
-
 ## Update 2026-12-07 round 2 — EventSystem spam: Unity 6 fires OnEnable TWICE per load
 - [x] Evidence: warning persisted even with the deferred one-frame pass. Matching code to
-      console showed the SECOND enable's coroutine ran on a later frame; EnsureEventSystem
+      console showed the SECOND enable's coroutine ran on a LATER frame; EnsureEventSystem
       early-returned (ours alive) and never reconciled ours + the scene's fresh copy.
 - [x] Fix: lastReconcileFrame guard — at most one reconciliation per Time.frameCount, so the
       double OnEnable cannot leave two systems side by side. Harness compiles 0 errors.
 - [ ] Play-test twice back-to-back: zero "2 event systems" lines; buttons clickable everywhere.
+
+## Update 2026-12-07 round 4 — game WORKS: ship, waves and boss all spawn; merge resolved
+- [x] Merged origin/master ("added waves and more enemyes but still needs polish") into local
+      master: code + PoolSpaceObjects.asset + materials kept OUR working versions (the remote
+      side is the pre-fix state); docs merged with both histories preserved.
+- [ ] Boss stays on screen + patrols horizontally → see boss fix entry in editor-actions.txt.
