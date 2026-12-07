@@ -1417,11 +1417,12 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// <summary>Game over: waves off, view shows final score + lap reached.</summary>
     private void GameOver()
     {
-        isPlaying = false;
-        waveManager?.StopWaves();
-        InputController.Current?.SetGameplayInput(false); GateUiInputModule();
-        Time.timeScale = 1f;
-        AudioController.PauseAudioListener(false);
+        // FIXED 2026-12-07 round 12 (verifier D4): game over and menu return now share ONE cleanup body.
+        // Game Over used to stop the waves but leave enemies, obstacles and pickups ACTIVE with live
+        // subscriptions until the player clicked Main Menu — and because play-mode domain reload is off,
+        // stopping Play instead left that whole world sitting there for the next session. One rule, one
+        // path (§2.7): EndRun owns "the run is over, tidy the world"; GameOver only adds the presentation.
+        EndRun();
 
         UiViewGameOver view = Ui?.ShowUiView<UiViewGameOver>();
         view?.ShowResult(TotalScore, CurrentLap);
@@ -1435,7 +1436,8 @@ public class ApplicationController : SingletonMono<ApplicationController>
         QueueEventSystemReconcile();
     }
 
-    /// <summary>Abort the run (menu return): waves + pool tidied, time restored.</summary>
+    /// <summary>End the run (game over or menu return): waves stopped, pool tidied, subscriptions closed,
+    /// time restored. THE single cleanup path — see the round-12 note in GameOver (§2.7).</summary>
     private void EndRun()
     {
         isPlaying = false;
@@ -1515,17 +1517,17 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // missed beat here would hang the boss-fight wait forever (§2.7).
         wavePlayer?.NotifyObjectLeft();
 
-        // DEBOUNCE: the same overlap can fire both collision adapters (trigger +
-        // contact), so one kill may raise OnEnemyDied twice. The first pass removes
-        // this instance's subscription below; a second entry would double-score and
-        // double-drop, so bail out when the enemy is no longer subscribed (§2.3).
+        // DEBOUNCE: the same overlap can fire both collision adapters (trigger + contact), and several
+        // bullets can overlap one enemy inside a single physics step, so one kill may raise OnEnemyDied
+        // more than once. FIXED 2026-12-07 round 12 (verifier D1): the unsubscribe must happen BEFORE any
+        // side effect, not after them — otherwise the second pass arrives while the subscription still
+        // exists and scores twice, explodes twice, rolls a second drop, and the milestone loop below then
+        // hands out extra lives for phantom points. Claim the kill first; pay it out second (§2.7 one
+        // payout per fact; identity by reference, never tags §2.3).
         if (!subscribedEnemies.Contains(enemy)) return;
 
-        TotalScore += enemy.ScoreValue;
-        UiViewHud.Instance?.UpdateScore(TotalScore);
-
-        ShowEffect(explosionColorID, enemy.transform.position);
-        AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 0.9f, bossLike(enemy) ? 0.55f : 0.7f);
+        enemy.OnEnemyDied -= HandleEnemyDied;
+        subscribedEnemies.Remove(enemy);
 
         if (enemy is BossEnemy boss)
         {
@@ -1534,8 +1536,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
             UiViewHud.Instance?.SetBossBarVisible(false);
         }
 
-        enemy.OnEnemyDied -= HandleEnemyDied;
-        subscribedEnemies.Remove(enemy);
+        TotalScore += enemy.ScoreValue;
+        UiViewHud.Instance?.UpdateScore(TotalScore);
+
+        ShowEffect(explosionColorID, enemy.transform.position);
+        AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 0.9f, bossLike(enemy) ? 0.55f : 0.7f);
 
         RollDrop(enemy);
 

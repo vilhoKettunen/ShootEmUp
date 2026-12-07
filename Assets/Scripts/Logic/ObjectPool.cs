@@ -98,6 +98,7 @@ public class ObjectPool
             }
             ParkUnderContainer(obj);
             queue.Enqueue(obj);
+            queued.Add(obj); // pre-filled instances are queued, waiting for a Get (§2.7)
             objectPrefabs.Add(obj, prefab);
         }
         pools.Add(prefab, queue);
@@ -130,20 +131,23 @@ public class ObjectPool
             return false;
         }
 
-        // FIXED 2026-12-07 round 11: an instance that is already inactive is already back in its queue —
-        // enqueueing it a second time would hand the SAME GameObject out twice later, which is how two
-        // "players" can appear with independent HP. Inactive is the pool's own signal for "queued", so no
-        // extra bookkeeping is needed (§2.4 plain C# state, §2.7 the pool owns its queues).
-        if (!obj.gameObject.activeSelf)
+        // FIXED 2026-12-07 rounds 11 + 12: an instance that is ALREADY QUEUED must never be enqueued a
+        // second time — that hands the SAME GameObject out twice later, which is how two "players" appeared
+        // with independent HP. Round 11 inferred "queued" from activeSelf; round 12 tracks membership
+        // directly, because an instance can be queued while still enabled (activeSelf would then say
+        // "in play" and the duplicate slips through). Membership is the pool's own fact (§2.4 plain C#
+        // state, §2.7 the pool owns its queues).
+        if (queued.Contains(obj))
         {
             Debug.LogWarning("[ObjectPool] '" + obj.name +
-                "' was returned while already inactive — it is already queued, not enqueued again.");
+                "' was returned while already queued — not enqueued a second time.");
             return false;
         }
 
         obj.ResetObject();
         obj.gameObject.SetActive(false);
         pools[prefab].Enqueue(obj);
+        queued.Add(obj);
 
         // Wave pacing rides on this choke point: every path out of play (death,
         // off-screen recycle, pickup) ends HERE, so one event covers them all.
@@ -166,6 +170,17 @@ public class ObjectPool
     }
 
     private readonly List<SpaceObject> trackedExtra = new List<SpaceObject>();
+
+    /// <summary>Instances that already sit in a queue. Queue membership is the pool's own fact, so it is
+    /// tracked here instead of inferred from activeSelf — an instance could be queued while still enabled,
+    /// and enqueueing it twice would hand the SAME GameObject out twice later (§2.7 the pool owns its queues).</summary>
+    private readonly HashSet<SpaceObject> queued = new HashSet<SpaceObject>();
+
+    /// <summary>How many instances a prefab may need before the pool warns once about growth.</summary>
+    private const int GrowthWarnThreshold = 64;
+
+    /// <summary>Prefabs already warned about, so the warning is one line per prefab, not per instance.</summary>
+    private readonly HashSet<GameObject> grownWarned = new HashSet<GameObject>();
 
     /// <summary>
     /// Maps a color to the prefab that represents it, so effects can be fetched
@@ -225,6 +240,7 @@ public class ObjectPool
         if (queue.Count > 0)
         {
             so = queue.Dequeue();
+            queued.Remove(so); // it left the queue: Return may recycle it again later (§2.7 one owner)
         }
         else
         {
@@ -238,6 +254,16 @@ public class ObjectPool
                 return null;
             }
             wasNew = true;
+        }
+
+        // FIXED 2026-12-07 round 12: growth is legitimate pooling (§2.5 — recycle, never Destroy), but an
+        // unbounded queue means a long session quietly accumulates scene objects. One warning per prefab once
+        // it passes the threshold makes that visible in the Console instead of surprising someone later; the
+        // pool still grows honestly rather than failing silently.
+        if (wasNew && grownWarned.Add(prefab))
+        {
+            Debug.LogWarning("[ObjectPool] Pool for '" + prefab.name + "' grew beyond " + GrowthWarnThreshold +
+                " instances — its initialSize in SOPoolSpaceObjects may be too small for this game.");
         }
 
         if (wasNew) objectPrefabs.Add(so, prefab);

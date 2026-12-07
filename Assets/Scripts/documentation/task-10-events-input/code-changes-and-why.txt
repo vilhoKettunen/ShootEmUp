@@ -142,3 +142,34 @@ hub owns that promise now, enforced at every place a ship appears:
    captures the ship alongside the cached SpriteRenderer and writes only while that instance is still Player.
    Bomb presses used to stack windows; an old window could clear a newer flag and re-enable a recycled
    instance's sprite.
+
+## Update 2026-12-07 round 12 — order of a handler's side effects + per-life state on the pool hook
+The round-11 verifier found three defects the duplicate-ship edit had introduced or left behind:
+
+D1 (BLOCKER) Double payout per enemy kill. Enemy.Die() raises OnEnemyDied BEFORE ObjectPool.Return, and
+SpaceObject raises its collision hook from BOTH OnTriggerEnter2D and OnCollisionEnter2D — plus several bullets
+can overlap one enemy inside a single physics step. Enemy.TakeDamage's gate is !IsActive || !IsAlive, and
+IsActive stays true until Return runs, so Die() could run twice while HandleEnemyDied's debounce still
+removed the subscription only AFTER its side effects: score added twice, second explosion + SFX, a second
+drop roll, and the milestone loop granting extra lives from phantom points.
+Fix in HandleEnemyDied: unsubscribe (OnEnemyDied -=, subscribedEnemies.Remove) and drop the boss's health
+subscription BEFORE any payout. Claim the kill first, pay it out second (§2.7 one payout per fact).
+
+D2 (RISK) A ship could return to the pool still invulnerable. IsInvulnerable was cleared only in the blink
+coroutine's tail, which exits early when its ship is no longer Player — so an instance could go back into the
+queue immune and come later as an unkillable ship. Fix: PlayerController.ResetObject() override clears it.
+The pool's Return hook is the single place that ENDS a life, so per-life state belongs there (§2.7; no new
+class §2.1, no Inspector field §2.8).
+
+D3 (RISK) The round-11 double-enqueue guard inferred "queued" from activeSelf, which misses an instance that
+is queued while still enabled. Fix in ObjectPool: a HashSet<SpaceObject> queued — added on Register pre-fill
+and on Enqueue, removed on Dequeue — tested instead of activeSelf. Queue membership is the pool's own fact.
+
+D4 (RISK) GameOver() stopped the waves but left enemies/obstacles/pickups ACTIVE with live subscriptions until
+the player clicked Main Menu; stopping Play instead carried that world into the next session (domain reload off).
+Fix: GameOver() calls EndRun() and only adds the presentation (view + result + track + reconcile). One cleanup
+path for "the run is over" (§2.7); ReturnToMenu already called EndRun, so both exits now share it.
+
+D5 (RISK) Pool growth was unbounded. Pooling without Destroy is spec-correct (§2.5), so the pool keeps growing
+but now warns ONCE per prefab past 64 instances — a hint that initialSize in SOPoolSpaceObjects is too small.
+HashSet<GameObject> grownWarned keeps it to one Console line per prefab rather than one per instance.

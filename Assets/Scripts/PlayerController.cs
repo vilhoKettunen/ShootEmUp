@@ -390,6 +390,19 @@ public class PlayerController : SpaceObject, IDamageable
     public bool IsInvulnerable { get; set; }
 
     /// <summary>
+    /// Pool "Return" hook: a ship leaving play loses its grace window. FIXED 2026-12-07 round 12
+    /// (verifier D2): the countdown coroutine used to be the only place that cleared this flag, and it
+    /// exits early when the ship is no longer the live one — so an instance could go back into the queue
+    /// still immune and come later as an unkillable ship (shots and contact pass through it). Per-life
+    /// state belongs to the object, and the pool's Return hook is the one place that ends a life (§2.7;
+    /// no new class §2.1, no Inspector field §2.8).
+    /// </summary>
+    public override void ResetObject()
+    {
+        IsInvulnerable = false;
+    }
+
+    /// <summary>
     /// The player's death ritual: mark dead + raise OnPlayerDied once, with THIS instance as sender.
     /// ApplicationController decides what a death MEANS (life lost, respawn or game over) and owns the
     /// retirement of the ship (§2.7); passing `this` is what lets it retire the RIGHT instance when the

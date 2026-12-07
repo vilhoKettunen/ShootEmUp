@@ -137,3 +137,24 @@ Three related rules that came out of this bug:
   the hub. When two ships exist, the HUD mixes per-instance events while lives stay single — which reads as
   "each copy has its own lives" even though nothing stores lives per copy. Reading the symptom this narrow
   way points straight at the duplicate instead of at the UI.
+
+## A debounce must unsubscribe BEFORE it pays out (round 12 lesson)
+Event handlers that both SUPPRESS duplicates and GRANT rewards have an ordering rule: claim the fact first,
+then pay for it. If the handler scores, spawns a drop and plays an explosion before removing its own
+subscription, a second raise of the same event — Unity's twin collision adapters, or three bullets in one
+physics step — passes the guard because the guard is still true when it is checked.
+
+The general shape:
+  if (!subscribed.Contains(x)) return;   // already claimed
+  subscribed.Remove(x); x.Event -= Handler;   // claim NOW
+  ...payouts...                            // then side effects
+This is why "state decides, not order" keeps appearing in this project: the guard has to be flipped by the
+first pass before any observable effect happens.
+
+Two related Unity facts worth remembering:
+- A pooled object's per-life state must be cleared on the pool's Return hook (ResetObject), not inside a
+  coroutine that can bail early. The Return hook is the one guaranteed end-of-life point; Init() is the
+  guaranteed start-of-life point. Anything set mid-life (invulnerability, timers) belongs to ResetObject.
+- Game-over and menu-return are the SAME event ("the run ended") with different presentations. Give them one
+  cleanup body and let each add only its own view/music; otherwise one exit path quietly leaves the world
+  running. With play-mode domain reload OFF, that leftover world survives into the next Play session.

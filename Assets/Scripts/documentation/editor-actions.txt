@@ -850,3 +850,23 @@ WHAT TO DO IN THE EDITOR (still no scene work):
      "[ApplicationController] Spawn found a live ship outside the hub (...) — retiring it so only one ship is in play (§2.7)."
    If you see the second one EVERY respawn, tell me: that would mean deaths are being reported by an instance
    the hub does not track, i.e. subscriptions from an older session are still alive.
+
+-------------------------------------------------------------------------------
+ROUND 12 — double scoring + immune ships (code only, no Inspector work)
+-------------------------------------------------------------------------------
+Three follow-ups the verifier found in the round-11 edit:
+1. HandleEnemyDied now unsubscribes BEFORE scoring/dropping, so one kill pays out once. Watch Score: killing
+   an enemy with a burst of bullets should add its value ONCE (Vulture 50, Falcon 75, Tank 300 — see the
+   enemy prefabs), not jump by two or three times that.
+2. PlayerController.ResetObject() clears IsInvulnerable, so a recycled ship can never come back immune.
+3. Game Over now runs the same cleanup as "back to menu": enemies and pickups are recycled immediately, so
+   after Game Over the screen should be empty except the view itself.
+Also: ObjectPool tracks queue membership directly (not by activeSelf) and warns once per prefab past 64
+instances — if you see "[ObjectPool] Pool for 'PlayerBullet_MG' grew beyond 64 instances", raise that row's
+initialSize in Assets/Resources/PoolSpaceObjects.asset later; it is a tuning hint, not an error.
+
+TEST ORDER: stop Play → click Unity (compile) → Main.unity → Play → New Game → difficulty → Start.
+a) Shoot one enemy with several bullets: Score +50 exactly once.
+b) Die: ship vanishes, ONE ship respawns, Lives 3→2, and the respawned ship CAN be killed again after the
+   blink ends (that is the IsInvulnerable fix — a ship that never takes damage means the flag stuck).
+c) Lose all lives: Game Over shows and the playfield behind it is empty.
