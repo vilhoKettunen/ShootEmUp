@@ -99,7 +99,8 @@ F13 [m] Spec scope + stale binding: five weapons where spec says three; hotkeys 
 F14 [m] Name-string identity (§2.3 spirit)
    UiViewDifficulty.cs:93 menuOrder = { "EnemyVulture", "EnemyFalcon", "EnemyZigzag", "EnemyDropper", "EnemyTank", "Obstacle" },
    :94 weights {1,1,0.8,0.5,0.35,0.3}, :102 compares entry.prefab.name != menuOrder[i].
-   ApplicationController.cs:472 entry.prefab.name == playerPrefab.name adopts a pool key by name. A typo silently drops an enemy from the weights with no error.
+   ApplicationController.cs:472 entry.prefab.name == playerPrefab.name adopts a pool key by name. A typo silently drops an enemy from the weights with no
+   error.
 
 F15 [m] Service-locator reach: 14 leaf classes fetch the pool through the hub singleton
    SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool in PlayerController.cs:254, Bullet.cs:174/208/217, BossEnemy.cs:359,
@@ -132,7 +133,8 @@ F20 [m] Documentation violates §5
 F21 [m] Stray files / cleanliness for the PDF and zip
    Assets/Scripts/documentation/homework/Kettunen_vilho_osio9teht - Copy.cs compiles under a never-defined OSIO9_SUBMISSION guard;
    Prefabs/Collectable/WeaponPickup_Orbitarl.prefab ("Orbitarl") referenced by PoolSpaceObjects.asset :116 guid cc47555f...;
-   test assets EnemyBullet_Spread 1.prefab/.asset and Weapons/"enemy bullet test.asset" remain, with the shared enemy weapon pointing at "EnemyBullet_Spread 1".
+   test assets EnemyBullet_Spread 1.prefab/.asset and Weapons/"enemy bullet test.asset" remain, with the shared enemy weapon pointing at
+   "EnemyBullet_Spread 1".
 
 F22 [m] ~120 lines of EventSystem ownership reconciliation inside the hub, keeper chosen by name
    QueueEventSystemReconcile (:528-533), ReconcileEventSystemNextFrame (:539-641), EnsureEventSystem (:701-767),
@@ -179,17 +181,23 @@ F30 [OK] §2.4 Plain-C# logic layer with no MonoBehaviour inheritance
 
 F31 [OK] §2.5 Boots from any scene with fallback camera and fallback EventSystem
    [RuntimeInitializeOnLoadMethod(BeforeSceneLoad)] OnInit (:192-203); FallbackCamera (:131) used at :810/:903; EnsureEventSystem creates
-   "Game EventSystem" when the scene has none (:708-717, map.unity has none); UI instantiated from a prefab (:310-314); pool root created at runtime (:362-364).
+   "Game EventSystem" when the scene has none (:708-717, map.unity has none); UI instantiated from a prefab (:310-314); pool root created at runtime
+   (:362-364).
 
 F32 [OK] §2.7 Push-only HUD with symmetric += / -= on every path
-   UiViewHud receives UpdateScore/Lives/Bombs/Weapon/Level/SetBossBarVisible only from ApplicationController (:1157-1166, :1286, :1301-1311, :1598, :1779-1791).
-   Player subscriptions added per instance (:1716-1727), removed by instance (:1731-1742) and wholesale (:1745-1758); wave/pool handlers unsubscribed in OnDestroy (:843-859);
-   PoolReturnBridge named handler (:868-873) filters gameplay types so bullets cannot reset the stall clock. HandleEnemyDied claims the kill before paying it (:1589).
+   UiViewHud receives UpdateScore/Lives/Bombs/Weapon/Level/SetBossBarVisible only from ApplicationController (:1157-1166, :1286, :1301-1311, :1598,
+   :1779-1791).
+   Player subscriptions added per instance (:1716-1727), removed by instance (:1731-1742) and wholesale (:1745-1758); wave/pool handlers unsubscribed in
+   OnDestroy (:843-859);
+   PoolReturnBridge named handler (:868-873) filters gameplay types so bullets cannot reset the stall clock. HandleEnemyDied claims the kill before paying
+   it (:1589).
 
 F33 [OK] Spec boss + lives + ramp implemented, data-driven
    BossEnemy.cs overrides Awake / Init (:95) / ResetObject (:160) / Move / GetAimDirection (:211) / TakeDamage (:223) / StartFiring (:241) / Shoot (:262),
-   with volley/aimed/radial weapons and InPhaseTwo (:314). MaxLives=5 (:27), StartLives=3 (:32), PointsPerExtraLife=10000 (:34) with milestone loop (:1610-1615).
-   WaveManager.cs:43 Clamp(WavesPerLap,1,10) - tighten to 5..10 to match the spec wording exactly; ramp :184-190 IntervalScale x0.8 floor .25 / SpeedScale x1.15 cap 2.
+   with volley/aimed/radial weapons and InPhaseTwo (:314). MaxLives=5 (:27), StartLives=3 (:32), PointsPerExtraLife=10000 (:34) with milestone loop
+   (:1610-1615).
+   WaveManager.cs:43 Clamp(WavesPerLap,1,10) - tighten to 5..10 to match the spec wording exactly; ramp :184-190 IntervalScale x0.8 floor .25 / SpeedScale
+   x1.15 cap 2.
    UiViewDifficulty.cs:54-55 slider 5..10 labelled "spec: boss after 5-10 waves".
 
 =========================================================================

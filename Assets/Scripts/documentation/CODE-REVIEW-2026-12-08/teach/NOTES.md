@@ -30,6 +30,10 @@ Time pressure: code review presentation Mon 8 Dec 2026 (in class), source zip op
 - `Assets/Resources/PoolSpaceObjects.asset` is the ONLY asset under a real Resources folder; audio mixers/playlists live elsewhere (§F1).
 
 ## Fixes applied 2026-12-07 night (compiled clean, NOT yet opened in Unity)
+
+**Committed and pushed as `c731165` on `origin/master`.** Everything below is already in git, so any
+revert is one command: `git checkout c731165^ -- <path>` restores the pre-fix version of that file.
+
 - EnemyZigzag uses cached `mainCamera`; BossEnemy no longer shadows `firingCts` (base owns it via protected accessors);
   WaveManager destroys procedural wave textures after play; `bossLike()` is type-only;
   dead `UiMainMenuButton` deleted + stripped from 4 view prefabs; UI button fields → `[SerializeField] private`;
