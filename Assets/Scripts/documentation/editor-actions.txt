@@ -771,3 +771,29 @@ ROUND 8 LATE (same day) — the fixes that came out of re-reading my own round-8
 Nothing to click in the Inspector for any of the above. Play-test protocol unchanged: STOP Play → let
 Unity reimport/compile → Play in Main.unity → New Game → difficulty → Start. Report every red line and
 any yellow line, plus a screenshot at HP 0 and one during the boss fight.
+
+-------------------------------------------------------------------------------
+ROUND 8b — what the verification pass found in my own round-8 commit (3 real defects)
+-------------------------------------------------------------------------------
+- CAMERAHELPER.FindSprite IGNORED enabled ON THE ROOT. It returned a root renderer whenever that
+  root had a sprite, even when disabled. Boss.prefab is exactly that shape: a DISABLED root renderer
+  with a placeholder 1×1 sprite and the real 2.44x7.48 sprite on a child at scale ~0.36. So the boss
+  cached phantom 1×1 bounds and every measurement built from them was wrong (spawn ~1.5 units too low,
+  band/hover computed from a fake half-height). Fix: require oot.enabled in the shortcut, matching
+  the rule the helper already documented for children. Teaching point: a lookup that "prefers" one
+  branch must apply the same validity test to both branches, otherwise the doc lies about the code.
+- THE FIVE Init(SOMovementParameters) OVERLOADS SKIPPED base.Init(). They copied only movement state,
+  so a caller would get an enemy with stale HP, no IsActive/IsAlive re-arm (SpaceObject.Init does that),
+  no firing loop and stale stuck-guard extremes. Nothing calls them today, which is exactly why they
+  stayed broken. Fix: each overload now assigns the asset and calls the real Init(). Teaching point:
+  an overload must be a thin front-end to the canonical init, never a second half-initialized path.
+- WAVE-CLEAR CAP WAS SHORTER THAN THE THING IT WAITS FOR. MaxClearWaitSeconds was 20s while a Dropper
+  needs 9.6s of travel plus up to 20s motionless before recycling, so any wave with a parked dropper hit
+  the cap and logged "hit the 20s cap" every time — pacing was rescued by the safety net rather than by
+  the recycle rule. Raised to 45s: still bounded (a freeze is impossible), no longer a false alarm.
+- PICKUP DRIFT SPEED 1.5 -> 2.5 (PickupDriftMovement.asset). Drops from a kill near the top of the view
+  took ~20s to leave play and several of them together ate most of the boss-fight watchdog; now ~6-12s.
+
+Still open by design (reported, not defects): the mid-run event-system reconcile pass never CREATES a
+keeper when none exists — unreachable in Main/map/UITesting because all three author an EventSystem and
+boot creates ours otherwise; it recreates on the menu path.

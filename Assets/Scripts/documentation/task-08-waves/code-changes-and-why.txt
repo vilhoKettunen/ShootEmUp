@@ -92,3 +92,11 @@ manager/controller (§2.7), everything spawned from pool prefabs, zero hand-plac
 - [x] health is clamped to 0 before Die() so nothing downstream ever reads a negative HP.
 - [x] PlayerController.TakeDamage announces Mathf.Clamp(hitPoints, 0, startHitPoints): the internal
       subtraction stays honest while presentation stays legal (§2.7 presentation boundary).
+
+## Update 2026-12-07 round 8b — pacing caps must exceed what they wait for
+- [x] EnemyWavePlayer.MaxClearWaitSeconds 20 -> 45. The cap existed to stop a frozen lap chain, but it was
+      SHORTER than the slowest legitimate exit (dropper travel 9.6s + motionless recycle 20s), so the
+      safety net fired on normal content and the warning became noise rather than a signal. A watchdog
+      must sit ABOVE the worst honest case or it becomes the mechanism, which hides the real bug.
+- [x] PickupDriftMovement speed 1.5 -> 2.5: drops from a high kill took ~20s to leave play; several
+      stacked drops nearly consumed the 30s boss-fight watchdog and slowed lap progression.

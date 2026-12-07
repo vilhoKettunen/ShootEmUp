@@ -56,7 +56,12 @@ public class EnemyWavePlayer
 
     /// <summary>Hard cap for the wait-for-clear loop (seconds). A stuck object must
     /// never freeze the endless loop forever.</summary>
-    public const float MaxClearWaitSeconds = 20f;
+    /// <summary>Hard cap on the wave-clear wait. FIXED 2026-12-07 round 8b (verifier D1): it was
+    /// 20s, shorter than a Dropper's own travel (24 units at 2.5/s = 9.6s) plus its motionless-recycle
+    /// window (20s), so a wave containing a parked dropper ALWAYS ended on this cap and logged a
+    /// warning instead of clearing honestly. 45s still guarantees the chain can never freeze while
+    /// leaving real pacing room (§memory hygiene: waits are bounded, never infinite).</summary>
+    public const float MaxClearWaitSeconds = 45f;
 
     public EnemyWavePlayer(ObjectPool pool, Camera camera, SOPoolSpaceObjects poolConfig)
     {

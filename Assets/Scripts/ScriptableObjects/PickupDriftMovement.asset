@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SOMovementParameters
   pattern: 0
   direction: {x: 0, y: -1}
-  speed: 1.5
+  speed: 2.5
   amplitude: 0
   frequency: 0
   duration: 0

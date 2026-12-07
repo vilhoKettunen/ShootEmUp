@@ -29,8 +29,7 @@ public class EnemyFalcon : Enemy
     public void Init(SOMovementParameters parameters)
     {
         if (parameters != null) movementParameters = parameters;
-        spawnOrigin = transform.position;
-        initialized = movementParameters != null;
+        Init(); // FIXED round 8b D2: never half-initialize — the full pool init re-arms HP/life/firing
     }
 
     /// <summary>Pool "Get" hook — re-arm movement state.</summary>

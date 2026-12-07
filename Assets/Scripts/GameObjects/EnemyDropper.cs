@@ -18,12 +18,15 @@ public class EnemyDropper : Enemy
     /// <summary>True: killing this enemy always drops a pickup (ApplicationController reads it).</summary>
     public override bool GuaranteesDrop => true;
 
-    /// <summary>(Optional) Spawner injection — override the prefab's movement asset.</summary>
+    /// <summary>(Optional) Spawner injection — override the prefab's movement asset, then run the
+    /// REAL init. FIXED 2026-12-07 round 8b (verifier D2): this overload used to copy only the
+    /// movement fields and skip base.Init(), so a caller would get an enemy with stale HP, no
+    /// IsActive/IsAlive re-arm (SpaceObject.Init does that), no firing loop and stale stuck-guard
+    /// extremes. An overload must never half-initialize (§2.7: one init path per object).</summary>
     public void Init(SOMovementParameters parameters)
     {
         if (parameters != null) movementParameters = parameters;
-        spawnOrigin = transform.position;
-        initialized = movementParameters != null;
+        Init();
     }
 
     /// <summary>Pool "Get" hook — re-arm movement state.</summary>

@@ -182,8 +182,15 @@ public static class CameraHelper
     {
         if (go == null) return null;
 
+        // FIXED 2026-12-07 round 8b (verifier D5): the root shortcut below did NOT check
+        // `enabled`, so it contradicted this helper's own rule. Boss.prefab is exactly that case:
+        // a DISABLED root renderer carrying a placeholder 1×1 sprite, with the real 2.44×7.48
+        // sprite on a child at scale ~0.36. The shortcut handed back the phantom 1×1 renderer, so
+        // every measurement derived from it (patrol band, hover line, spawn height) used the wrong
+        // bounds — the boss entered the view ~1.5 units too low and its sprite was mis-sized in the
+        // math. Only an ENABLED renderer actually draws, so only one may define the visible bounds.
         SpriteRenderer root = go.GetComponent<SpriteRenderer>();
-        if (root != null && root.sprite != null) return root;
+        if (root != null && root.sprite != null && root.enabled) return root;
 
         SpriteRenderer[] all = go.GetComponentsInChildren<SpriteRenderer>();
         for (int i = 0; i < all.Length; i++)

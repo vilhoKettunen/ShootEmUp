@@ -1,4 +1,4 @@
-﻿# Task 1 — SpaceObject base class · Code Changes & Why
+# Task 1 — SpaceObject base class · Code Changes & Why
 
 > The "what changed and why" view. STATUS: CODE IMPLEMENTED (build clean).
 > This file was the DESIGN STAGE (member-level API + rationale). The design is
@@ -236,3 +236,11 @@ No [SerializeField] in any new class; moveSpeed on the player is pre-existing (k
   the tasks that actually use them).
 - No changes to ApplicationController, UIController, AudioController.
 - No input/audio refactor of PlayerController (arrives with the InputController task).
+
+## Update 2026-12-07 round 8b — FindSprite validity test applies to BOTH branches
+- [x] CameraHelper.FindSprite now requires root.enabled in its root shortcut. The child loop already
+      required enabled; the shortcut did not, so a disabled root renderer carrying a placeholder sprite
+      (Boss.prefab) won the lookup and reported phantom 1×1 bounds. Spawn height, patrol band and hover
+      line are all derived from these bounds (§2.6: resolved once per spawn), so wrong bounds = wrong
+      gameplay math that looks like a movement bug. Lesson: when a helper "prefers" one branch, both
+      branches need the same validity test — otherwise the XML doc describes code that does not exist.
