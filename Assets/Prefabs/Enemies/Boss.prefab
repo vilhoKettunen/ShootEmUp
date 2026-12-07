@@ -290,3 +290,4 @@ MonoBehaviour:
   radialInterval: 3
   radialCount: 8
   phaseTwoRateScale: 1.5
+  screenEdgeMargin: 0.4

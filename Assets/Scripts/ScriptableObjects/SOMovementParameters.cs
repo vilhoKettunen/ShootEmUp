@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>
 /// Data-only movement definition. ONE ASSET PER MOVEMENT VARIANT
@@ -21,14 +21,15 @@ public class SOMovementParameters : ScriptableObject
         Straight, // constant velocity along Direction
         Sine,     // Straight + a perpendicular sine offset (wiggle)
         Target,   // travel from spawn position to (spawn + TargetOffset), then hold
-        Eased     // like Target, but progress is shaped by an easing curve (Kryzarel set)
+        Eased,    // like Target, but progress is shaped by an easing curve (Kryzarel set)
+        Patrol    // bounded horizontal sweep around the origin: center ± Amplitude
     }
 
     [SerializeField] private MovePattern pattern = MovePattern.Straight;
     [SerializeField] private Vector2 direction = Vector2.down;
     [SerializeField] private float speed = 5f;
-    [SerializeField] private float amplitude = 0f;    // Sine only — world units perpendicular to Direction
-    [SerializeField] private float frequency = 0f;    // Sine only — full sine cycles per second
+    [SerializeField] private float amplitude = 0f;    // Sine/Patrol — world units perpendicular / half sweep width
+    [SerializeField] private float frequency = 0f;    // Sine/Patrol — full cycles per second
     [SerializeField] private float duration = 0f;     // 0 = move forever; otherwise despawn after N seconds
     [SerializeField] private Vector2 targetOffset = Vector2.zero; // Target only — destination relative to spawn
 
@@ -38,9 +39,9 @@ public class SOMovementParameters : ScriptableObject
     public Vector2 Direction => direction;
     /// <summary>Speed in world units per second.</summary>
     public float Speed => speed;
-    /// <summary>Sine only: wave amplitude in world units.</summary>
+    /// <summary>Sine: wave amplitude in world units. Patrol: half of the sweep width.</summary>
     public float Amplitude => amplitude;
-    /// <summary>Sine only: full sine cycles per second.</summary>
+    /// <summary>Sine/Patrol: full cycles per second.</summary>
     public float Frequency => frequency;
     /// <summary>0 = move forever; otherwise despawn after N seconds.</summary>
     public float Duration => duration;

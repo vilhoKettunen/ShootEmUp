@@ -35,3 +35,14 @@ TASK 8 — Wave system · What to learn (concepts behind the code)
 6. Events as the wave<->game contract
    - OnWaveStarted(index) lets ApplicationController show wave text, spawn boss bar etc. WaveManager
      does not know UI exists = single responsibility + testability. Remember += / -= symmetry.
+
+## 2026-12-07 lesson: oscillation vs drift — bounded motion needs a fixed center
+MovementPatterns.Sine adds Direction*Speed*t (travel) to a perpendicular sine. Around a MOVING
+point that is still DRIFT: the boss crossed the screen in ~15 s and vanished. A patrol must be a
+PURELY periodic delta around a FIXED center: Patrol(p,t) = (Amplitude*sin(2π*Frequency*t), 0).
+- Amplitude = half the sweep width; Frequency = sweeps per second. Sweep speed is derived
+  (max |dx/dt| = 2π*Amplitude*Frequency ≈ 11 units/s here) so Direction/Speed stay unused —
+  data that cannot move the object off screen is safer data.
+- Bounds measured ONCE per pool Get from the camera (CameraHelper.TryGetHorizontalBand: visible
+  X band inset by sprite half-width + margin) and applied as a hard Mathf.Clamp safety net in
+  Move(). §2.6 satisfied: no per-frame measurement; the clamp only reads cached floats.

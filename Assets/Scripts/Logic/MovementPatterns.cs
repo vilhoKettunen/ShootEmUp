@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using UnityEngine; // Vector2 ONLY — a plain math struct (see header note)
 
 // PURE C#: no MonoBehaviour, no GameObject, no Transform, no Time, no Find*,
@@ -81,6 +81,19 @@ public static class MovementPatterns
     }
 
     /// <summary>
+    /// Bounded horizontal patrol around a CENTER: offset(t) = (Amplitude *
+    /// sin(2π * Frequency * t), 0). NO linear travel term, so the object sweeps
+    /// left-right forever between center±Amplitude — what a hovering boss needs.
+    /// Amplitude = half the sweep width; Frequency = full sweeps per second.
+    /// Direction/Speed are intentionally unused: the axis is fixed horizontal and
+    /// the sweep speed comes from amplitude × frequency, keeping the motion on screen.
+    /// </summary>
+    public static Vector2 Patrol(SOMovementParameters p, float t)
+    {
+        return new Vector2(p.Amplitude * MathF.Sin(2f * MathF.PI * p.Frequency * t), 0f);
+    }
+
+    /// <summary>
     /// Convenience dispatcher — objects call ONE line:
     ///   transform.position = MovementPatterns.GetPosition(so, elapsed, origin);
     /// ALWAYS returns an ABSOLUTE position for every pattern.
@@ -97,6 +110,8 @@ public static class MovementPatterns
                 return MoveToTarget(p, t, origin); // already absolute
             case SOMovementParameters.MovePattern.Eased:
                 return Eased(p, t, origin);        // already absolute
+            case SOMovementParameters.MovePattern.Patrol:
+                return origin + Patrol(p, t);      // bounded sweep around origin
             default:
                 return origin;
         }

@@ -49,3 +49,11 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - Boss phase switch at half HP; boss dies -> score 2000, next lap faster, boss reappears wave 7 with full HP.
 - Obstacle stops bullets from both sides and hurts player on contact but takes no damage.
 - Drop rates statistically sane over ~50 kills; payload rules: same type +1 level, different keeps level.
+
+## Update 2026-12-07 — boss stays on screen (bounded Patrol + camera-measured band)
+- [x] BossEnemy.Init(): hover center now derived from the camera (top edge − sprite height −
+      entry offset, X = band center), NOT from spawn position (single-cell waves spawn at
+      viewport 0.9 — far right). Band cached once per Get (§2.6).
+- [x] Move(): Patrol delta + phase-2 extra on X only + Mathf.Clamp(pos.x, patrolMinX, patrolMaxX).
+- [x] Boss.prefab: serialized screenEdgeMargin 0.4 added (only new Inspector value; §2.8 justified).
+- [ ] Play-test: boss visible for the whole fight at any window aspect ratio; phase 2 sweeps wider.

@@ -133,6 +133,30 @@ public static class CameraHelper
     }
 
     /// <summary>
+    /// Horizontal patrol bounds for a hovering object (the boss): the camera's
+    /// visible X band INSET by half the sprite width + a margin, so a sweep
+    /// between these two X values keeps the whole sprite inside the screen at any
+    /// aspect ratio. Computed once per pool Get from the camera + sprite bounds,
+    /// never per frame (§2.6). Returns false when no camera exists — callers then
+    /// keep their own spawn-derived bounds instead of inventing numbers.
+    /// </summary>
+    public static bool TryGetHorizontalBand(Camera cam, SpriteRenderer sr, float margin, out float minX, out float maxX)
+    {
+        minX = 0f; maxX = 0f;
+        if (cam == null) return false;
+
+        Vector3 center = cam.ViewportToWorldPoint(new Vector3(0.5f, 0.5f, 1f));
+        float halfWidth = cam.orthographicSize * cam.aspect; // ortho half-width in world units
+
+        float spriteHalf = 0.5f;
+        if (sr != null) spriteHalf = sr.bounds.extents.x; // bounds already include scale
+
+        minX = center.x - halfWidth + spriteHalf + margin;
+        maxX = center.x + halfWidth - spriteHalf - margin;
+        return true;
+    }
+
+    /// <summary>
     /// Cached Camera.main lookup (one call per use, never per-frame from callers).
     /// Returns false when no MainTag camera exists — callers fall back safely.
     /// </summary>

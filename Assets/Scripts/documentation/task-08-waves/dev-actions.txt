@@ -42,3 +42,11 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - Black rows produce pauses exactly RowInterval long; empty wave = just delay.
 - StopWaves mid-wave returns everything cleanly (ReturnAll), menu re-entry has zero leftover enemies.
 - Second lap visibly faster; boss appears as wave 7 both laps.
+
+## Update 2026-12-07 — boss patrol: new bounded Patrol pattern (§2.4)
+- [x] Investigated by subagent trace BEFORE fixing (per user rule): Sine delta contains a
+      linear Direction*Speed*t term → the boss traverse was unbounded drift, off screen in ~15 s.
+- [x] MovementPatterns.Patrol(p,t) = (Amplitude*sin(2π*Frequency*t), 0) — pure function, bounded.
+- [x] SOMovementParameters.MovePattern gained Patrol (enum value 4); GetPosition dispatches it.
+- [x] BossTraverseMovement.asset: pattern 4, amplitude 7, frequency 0.25 (~4 s per sweep).
+- [ ] Play-test: boss must sweep left-right near the top, stay visible through phase 2 + laps.

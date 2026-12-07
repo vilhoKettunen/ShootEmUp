@@ -92,6 +92,27 @@ is exactly what made UI look "missing" in earlier rounds — if you ever add one
   darkOrange(255,140,0) — all six now present exactly once; ReconcilePoolKeys also refreshes
   weaponPickupKeys from the fresh asset. Teaching point: a "color key" is just an int — check
   byte order before trusting any decimal in a YAML file.
+- FIXED 2026-12-07 (boss drifted off screen instead of patrolling — investigated by a
+  dedicated subagent trace before touching code): BossEnemy.Move() entered phase B with
+  MovementPatterns.Sine(traverseMovement, t), whose delta contains Direction * Speed * t —
+  an UNBOUNDED linear term. BossTraverseMovement.asset had direction (1,-0.15), speed 1.8,
+  so the boss walked +1.8 units/s right and -0.27/s down forever: gone through the right
+  edge in ~15 s. The spawn X also sat at viewport 0.9 (single-cell wave = last slot), not
+  centered. Fix (all §-compliant): new pure pattern MovementPatterns.Patrol(p, t) =
+  (Amplitude * sin(2π*Frequency*t), 0) — bounded forever, no travel term; enum value Patrol
+  added to SOMovementParameters (+ GetPosition case); BossEnemy.Init() now measures the
+  visible band ONCE per pool Get via new CameraHelper.TryGetHorizontalBand(cam, sprite,
+  margin) and centers the hover point there (camera top edge minus sprite height minus entry
+  offset); Move() clamps X to that band as a hard safety net. BossTraverseMovement.asset:
+  pattern 4 (Patrol), amplitude 7 (half sweep width), frequency 0.25 (~4 s per sweep).
+  Teaching point: an oscillation around a MOVING point is still drift — for a patrol the
+  center must be fixed and the delta purely periodic; measure bounds from the camera once,
+  never per frame (§2.6). NO EDITOR WORK NEEDED: pattern/amplitude/frequency live in the
+  .asset, margin in the prefab YAML — Unity just reimports them.
+- NOTE 2026-12-07 (merge): origin/master "added waves and more enemyes but still needs
+  polish" merged into local master; conflicts resolved keeping the working code (GUID loads,
+  pool self-heal, EventSystem guard, verified pool asset) — nothing from that push was lost,
+  its content was already inside our history. Pushed back to origin.
 - [ ] If its Inspector shows old stale slots (Player Prefab, Pool Config…), that
       means Unity kept serialized leftovers — press the little reset arrow at the
       component's top-right corner context menu ("Reset") once. Harmless either

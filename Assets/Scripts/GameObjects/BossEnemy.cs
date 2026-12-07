@@ -8,8 +8,9 @@ using UnityEngine;
 /// a fixed interval and moves in one pattern; the boss needs MULTI-PATTERN,
 /// PHASED behavior, so three things are overridden (the review talking points):
 ///
-///   Move()        — Target entry to its hover point, then a Sine traverse across
-///                   the top of the screen. Phase 2 raises amplitude + frequency.
+///   Move()        — Target entry to its hover point, then a bounded horizontal
+///                   Patrol across the top of the screen (never leaves the visible
+///                   band — clamped to camera-derived bounds). Phase 2 widens + speeds it.
 ///   StartFiring() — two concurrent Awaitable loops with a CancellationToken
 ///                   (teacher's task-10 firing shape): phase 1 = fan volley of 5
 ///                   @1.5s + aimed shot @2.5s; phase 2 = same at ×1.5 rate PLUS a
@@ -25,7 +26,7 @@ public class BossEnemy : Enemy
     [Header("Boss movement")]
     [Tooltip("Entry move from spawn to the hover point (pattern Target).")]
     [SerializeField] private SOMovementParameters entryMovement;
-    [Tooltip("Horizontal Sine traverse after arriving (amplitude/frequency = phase 1).")]
+    [Tooltip("Horizontal bounded Patrol after arriving (amplitude = half sweep width, frequency = sweeps/second).")]
     [SerializeField] private SOMovementParameters traverseMovement;
 
     [Header("Boss firing — phase 1")]
@@ -61,13 +62,27 @@ public class BossEnemy : Enemy
     private float elapsed;
     private bool initialized;
 
+    /// <summary>Bounded patrol band, computed ONCE per pool Get from the camera +
+    /// sprite bounds (§2.6): the boss sweep can never leave this X range, so it
+    /// always stays inside the playable area where the player can see it.</summary>
+    private float patrolMinX = float.MinValue;
+    private float patrolMaxX = float.MaxValue;
+
+    /// <summary>Safety margin (world units) between the sprite and the screen edge.</summary>
+    [SerializeField] private float screenEdgeMargin = 0.4f;
+
     /// <summary>startHealth cached here for the phase threshold + boss-bar max.</summary>
     private int startHealthValue;
 
     private CancellationTokenSource firingCts;
+    /// <summary>Scene camera, cached once in Awake (§2.6). The base field is private,
+    /// so the boss keeps its own — needed to measure the patrol band at Init.</summary>
+    private Camera mainCamera;
+
     protected override void Awake()
     {
         base.Awake(); // seeds health from startHealth
+        mainCamera = Camera.main; // once (§2.6)
         startHealthValue = startHealth; // protected field in Enemy (§2.3 type access, no reflection)
     }
 
@@ -82,9 +97,42 @@ public class BossEnemy : Enemy
         if (entryMovement != null)
         {
             hoverPoint = spawnOrigin + entryMovement.TargetOffset;
-            float distance = entryMovement.TargetOffset.magnitude;
-            entryDuration = entryMovement.Speed > 0f ? distance / entryMovement.Speed : 0f;
-            initialized = true;
+
+            // FIXED 2026-12-07 ("boss does not stay on the screen"): the traverse is now a
+            // BOUNDED Patrol around a CENTER inside the visible band, not a Sine travel.
+            // The hover center comes from the camera's top area (not from the spawn X —
+            // a single-cell wave spawns at viewport 0.9, far right), and the sweep width
+            // is derived from the actual visible band so any aspect ratio works (§2.6:
+            // one computation per pool Get, never per frame).
+            Camera cam = mainCamera ?? Camera.main;
+            SpriteRenderer sr = CameraHelper.FindSprite(gameObject);
+            float minX, maxX;
+            if (cam != null && CameraHelper.TryGetHorizontalBand(cam, sr, screenEdgeMargin, out minX, out maxX))
+            {
+                patrolMinX = minX;
+                patrolMaxX = maxX;
+
+                // Hover line: top edge minus its own height minus the entry offset, so
+                // the descent from spawn lands inside the visible area near the top.
+                float halfHeight = sr != null ? sr.bounds.extents.y : 1.5f;
+                float topY = cam.ViewportToWorldPoint(new Vector3(0.5f, 1f, 1f)).y;
+                hoverPoint = new Vector2((minX + maxX) * 0.5f, topY - halfHeight - Mathf.Abs(entryMovement.TargetOffset.y));
+
+                float distance = (hoverPoint - spawnOrigin).magnitude;
+                entryDuration = entryMovement.Speed > 0f ? distance / entryMovement.Speed : 0f;
+                initialized = true;
+            }
+            else
+            {
+                // No camera to measure against: keep the old spawn-relative hover and an
+                // unbounded band — better a moving boss than no boss, and it logs honestly.
+                patrolMinX = float.MinValue;
+                patrolMaxX = float.MaxValue;
+                float distance = entryMovement.TargetOffset.magnitude;
+                entryDuration = entryMovement.Speed > 0f ? distance / entryMovement.Speed : 0f;
+                initialized = true;
+                Debug.LogWarning("[BossEnemy] No main camera found — patrol bounds unavailable, boss may drift off screen.");
+            }
         }
         else
         {
@@ -123,18 +171,21 @@ public class BossEnemy : Enemy
         if (traverseMovement == null) return;
 
         float traverseTime = elapsed - entryDuration;
-        // Sine() returns a DELTA (pure function of t); hoverPoint is the origin (§2.4).
-        Vector2 pos = hoverPoint + MovementPatterns.Sine(traverseMovement, traverseTime);
+        // Patrol() returns a DELTA around hoverPoint and is BOUNDED (no linear travel):
+        // the boss sweeps left-right forever, never walking off screen (§2.4 pure math).
+        Vector2 pos = hoverPoint + MovementPatterns.Patrol(traverseMovement, traverseTime);
 
         if (InPhaseTwo)
         {
             // Phase 2: sweep further and faster around the same hover point.
-            Vector2 perpendicular = new Vector2(-traverseMovement.Direction.y, traverseMovement.Direction.x);
             float extra = traverseMovement.Amplitude * 0.6f
                 * MathF.Sin(2f * MathF.PI * traverseMovement.Frequency * 1.5f * traverseTime);
-            pos += perpendicular * extra;
+            pos.x += extra;
         }
 
+        // Hard safety clamp: even a mis-authored amplitude can never push the boss
+        // outside the visible band measured at Init (§2.6 — bounds cached, applied here).
+        pos.x = Mathf.Clamp(pos.x, patrolMinX, patrolMaxX);
         transform.position = pos;
     }
 
