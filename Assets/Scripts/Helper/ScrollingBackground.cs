@@ -26,16 +26,35 @@ public class ScrollingBackground : MonoBehaviour
         // Decorative only: never block gameplay if the scene has no camera yet.
         if (spriteRenderer == null || mainCamera == null) return;
 
-        // Size to cover the whole orthographic view at spawn, so the first frame
-        // already shows a background instead of the camera's clear color.
-        float height = mainCamera.orthographicSize * 2f;
-        float width = height * mainCamera.aspect;
-        transform.localScale = new Vector3(width, height, 1f);
+        // FIXED 2026-12-07 round 8 ("the whole sky is flat blue"): this resized the sprite to
+        // the full view while the scene's authored Transform scale stayed at 40x40, so a 1x1 star
+        // field became an 80x80-unit block stretched into a solid tint with no stars visible.
+        // The script owns the size now; scenes author scale 1 (Main/map/UITesting updated).
+        transform.localScale = ViewSize();
     }
 
+    /// <summary>World size that exactly covers the camera's orthographic view. Recomputed only
+    /// when the camera genuinely changes, not per frame (§2.6).</summary>
+    private Vector3 ViewSize()
+    {
+        float height = mainCamera.orthographicSize * 2f;
+        return new Vector3(height * mainCamera.aspect, height, 1f);
+    }
+
+    /// <summary>Frame tick: scroll down, wrap at the bottom, and re-size only if the camera moved
+    /// or changed its orthographic size (comparison of cached values — no lookups §2.6).</summary>
     private void Update()
     {
-        if (spriteRenderer == null || mainCamera == null) return;
+        if (spriteRenderer == null) return;
+
+        // FIXED 2026-12-07 round 8: Camera.main can still be null in Awake when the hub boots
+        // before this scene's camera exists — re-resolve lazily while null (a rare Find, never
+        // per-frame once found §2.6) so a decorative background cannot stay stuck at boot size.
+        if (mainCamera == null) mainCamera = Camera.main;
+        if (mainCamera == null) return;
+
+        Vector3 want = ViewSize();
+        if (transform.localScale != want) transform.localScale = want;
 
         Vector3 pos = transform.position;
         pos.y -= scrollSpeed * Time.deltaTime;

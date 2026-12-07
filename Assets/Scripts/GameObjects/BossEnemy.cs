@@ -79,14 +79,15 @@ public class BossEnemy : Enemy
     private int startHealthValue;
 
     private CancellationTokenSource firingCts;
-    /// <summary>Scene camera, cached once in Awake (§2.6). The base field is private,
-    /// so the boss keeps its own — needed to measure the patrol band at Init.</summary>
-    private Camera mainCamera;
 
     protected override void Awake()
     {
-        base.Awake(); // seeds health from startHealth
-        mainCamera = Camera.main; // once (§2.6)
+        base.Awake(); // seeds health from startHealth AND caches the camera (§2.6)
+        // FIXED 2026-12-07 round 8: this class used to declare its own `mainCamera` field because
+        // the base one was private — that hid the inherited member (CS0108) and meant two cameras
+        // were cached for one object. Enemy.mainCamera is now protected, so the boss reads the
+        // single reference the base already resolved.
+        if (mainCamera == null) mainCamera = Camera.main; // lazy once (§2.6)
         startHealthValue = startHealth; // protected field in Enemy (§2.3 type access, no reflection)
     }
 
@@ -109,7 +110,9 @@ public class BossEnemy : Enemy
             // is derived from the actual visible band so any aspect ratio works (§2.6:
             // one computation per pool Get, never per frame).
             Camera cam = mainCamera ?? Camera.main;
-            SpriteRenderer sr = CameraHelper.FindSprite(gameObject);
+            // FIXED 2026-12-07 round 8 (§2.6 tidy): the base Enemy already caches spriteRenderer
+            // in Awake, so re-Finding the sprite on every pool Get was a repeated lookup for nothing.
+            SpriteRenderer sr = spriteRenderer ?? CameraHelper.FindSprite(gameObject);
             float minX, maxX;
             if (cam != null && CameraHelper.TryGetHorizontalBand(cam, sr, screenEdgeMargin, out minX, out maxX))
             {

@@ -345,10 +345,15 @@ public class PlayerController : SpaceObject, IDamageable
 
         hitPoints -= amount;
         Debug.Log("[Player] Took " + amount + " damage → HP: " + hitPoints);
-        OnHealthChanged?.Invoke(hitPoints, startHitPoints);
+
+        // FIXED 2026-12-07 round 8: announce a CLAMPED value and never a negative one. The HUD used
+        // to render whatever arrived here, so the killing blow printed "HP: -1"; the clamp keeps the
+        // internal subtraction honest while presentation stays legal (§2.7 presentation boundary).
+        OnHealthChanged?.Invoke(Mathf.Clamp(hitPoints, 0, startHitPoints), startHitPoints);
 
         if (hitPoints <= 0)
         {
+            hitPoints = 0;
             Die();
         }
     }
@@ -362,6 +367,12 @@ public class PlayerController : SpaceObject, IDamageable
 
     /// <summary>Max HP per life — HUD bar denominator.</summary>
     public int MaxHitPoints => startHitPoints;
+
+    /// <summary>Current HP of this ship. Read-only snapshot for the hub's HUD push (§2.7: the HUD
+    /// is driven by ApplicationController, so it needs the value, not write access). FIXED 2026-12-07
+    /// round 8: before this existed the hub could only show MaxHitPoints, so a damaged ship read as
+    /// full and a dead one kept its negative leftover on screen.</summary>
+    public int CurrentHitPoints => hitPoints;
 
     /// <summary>
     /// Invulnerability window (respawn grace): true = shots/contact pass through.

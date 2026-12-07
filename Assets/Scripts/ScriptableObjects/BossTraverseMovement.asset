@@ -15,7 +15,7 @@ MonoBehaviour:
   pattern: 4
   direction: {x: 1, y: -0.15}
   speed: 2.6
-  amplitude: 13
+  amplitude: 9.5
   frequency: 0.25
   duration: 0
   targetOffset: {x: 0, y: 0}

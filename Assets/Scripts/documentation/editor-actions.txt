@@ -671,3 +671,103 @@ menu, pause + game-over views) was authored directly as YAML text files.
   New Game → difficulty → Start. Expect: HUD spread across the top from the FIRST frame, player
   cannot leave the view, enemies recycle as soon as they fully exit, six visible spawn bands, boss
   sweeps nearly the full width above the midpoint. Report every red line + relevant yellow line.
+
+===============================================================================
+ROUND 8 (2026-12-07) — play-test report: HP -1, dead ship blocking pickups,
+enemies not despawning, boss-fight stall, flat blue sky, HUD crowding
+===============================================================================
+Reported in-game: "Lives: 3" while HP read -1, waves continued during the boss fight,
+"Boss-fight wait stalled 30s ... active: Boss(Clone)@(3.47, 6.61, 0)", and the sky was a
+flat blue block with no stars. What was fixed (all in code/prefabs/scene data — nothing to
+click in the Inspector):
+
+- HP: -1 ON SCREEN. Two causes: PushHudState wrote Player.MaxHitPoints (so a damaged ship read
+  as full), and HandleHealthChanged forwarded the raw value of the killing blow, which is
+  negative because TakeDamage subtracts before testing for death. PlayerController now exposes
+  CurrentHitPoints (read-only snapshot; the hub owns presentation §2.7) and every push clamps to
+  0..max. Teaching point: a HUD must never display raw internal state — clamp at the boundary
+  where state becomes presentation.
+
+- "NOTHING HAPPENS AT 0 HP / cannot pick up upgrades". HandlePlayerDied bailed out on !isPlaying,
+  so a death landing outside a run left a DEAD ship sitting in the world: SpaceObject's collision
+  guards skip dead objects, and Collectable.OnCollision deliberately refuses dead ships ("a dead
+  ship must not bank pickups"), so drops passed straight through. The handler now always accounts
+  for the ship, and on the LAST life it returns the ship to the pool before Game Over — a dead ship
+  no longer lingers in play. Teaching point: pooled objects leave play through ONE door (pool
+  Return); anything that dies must go through it, or it stays in the world as a corpse.
+
+- ENEMIES "DISAPPEAR ON A TIMER, NOT BY POSITION". They were leaving by position too — but every
+  enemy also had stuckRecycleSeconds: 14 baked into its prefab, so an enemy whose movement pattern
+  never reaches an edge was force-recycled after 14s and that is what looked like a timer. The
+  culprit: DropperMovement.asset is pattern 2 (MoveToTarget) with targetOffset (0,-1) — the enemy
+  travels ONE world unit down and HOLDS FOREVER, so it never exits and every lap ends up parked
+  full of droppers; those parked droppers are also what blocked wave pacing. DropperMovement now
+  travels 24 units down at speed 2.5 (~9.6s) → it flies across the view and recycles by position.
+  The stuck guard stays as a safety net (nothing may live off-play forever), but with sane movement
+  data it should never fire again. Teaching point: a "stuck" symptom is usually bad movement DATA,
+  not missing code — check the SO asset before touching the gate.
+
+- WAVES STARTING DURING THE BOSS FIGHT. WaitForBossFightClearAsync waits for zero active gameplay
+  objects and gave up after BossStallWarnSeconds ("Continuing anyway") — that watchdog is what let
+  the next lap start while the boss was still alive, because parked droppers never left play. With
+  movement fixed, the wait ends on the kill; the watchdog stays as a last-resort safety net and now
+  reports "none" instead of a list of stragglers.
+
+- THE TWO EVENT SYSTEMS WARNING THAT SURVIVED SIX FIXES. Main.unity authors its own EventSystem and
+  this hub lives in DontDestroyOnLoad, so boot created OURS before the scene object woke; the mid-run
+  reconcile branch only repaired a DEAD owned reference, so ours stayed alive next to the authored one
+  and uGUI warned once per frame forever. ReconcileEventSystemNextFrame now settles ownership on
+  EVERY pass: if an authored "EventSystem" exists beside ours, it wins and ours is destroyed (deferred,
+  never during EventSystem.Update), then GateUiInputModule re-applies. Teaching point: an ownership
+  rule must run on every lifecycle path, not only on the failure path you first observed.
+
+- FLAT BLUE SKY WITH NO STARS. Main.unity's BackgroundStarfield had Transform scale 40x40 AND
+  ScrollingBackground resized itself to the full view (30 x ~53) → a star sprite stretched to
+  ~1200x1600 units, i.e. one solid tinted block. The script now owns the size (scale authored 1 in
+  the scene), re-resolves Camera.main lazily while null (§2.6), and only re-sizes when the camera
+  actually changed — a pure comparison of cached values, no lookups per frame.
+
+- HUD STILL CROWDED AT THE TOP. Measured at reference 1920x1080: Text_Health (right anchor, -200)
+  overlapped Text_Bombs (center +400) by ~60 units. Health moved to -620, Lives/Bombs to ±460. New
+  bands: Lives x -590..-330, Score -160..160, Bombs 330..590, Health -780..-520; Weapon/Level stack
+  at +200 (y -32 / -116), BossBar y -124. Edit these in UIView_HUD.prefab — in-Play dragging is
+  discarded when Play stops.
+
+- BOSS SWEEP NARROWED A LITTLE: amplitude 13 -> 9.5 so phase 2 (amplitude + 0.6*amplitude ≈ ±15.2)
+  stays inside the visible band (≈ ±24.8 at ortho 15 / aspect 1.78) without ever touching the clamp.
+
+- STILL OPEN, BY DESIGN: UITesting.unity keeps its hand-placed Canvas + UI.prefab instance (§2.8
+  violation). It is a scratch viewer; real play-tests belong in Main.unity.
+
+-------------------------------------------------------------------------------
+ROUND 8 LATE (same day) — the fixes that came out of re-reading my own round-8 patch
+-------------------------------------------------------------------------------
+- DOUBLE DAMAGE / "HP: -1" ON THE BOSS BAR. Enemy.TakeDamage now ignores damage while dead or
+  inactive and clamps HP to 0 before Die(). One overlap raises BOTH collision adapters, and several
+  bullets can hit the same enemy in one physics step, so a kill used to be counted many times: double
+  score, double drop, repeated pool Return, and a boss bar that kept draining below zero. Teaching
+  point: an event-driven death needs a STATE guard at the entry point, because Unity guarantees the
+  duplicate callback, not the order of it.
+- PLAYER HP ANNOUNCEMENT CLAMPED (PlayerController.TakeDamage): the HUD never sees a negative number.
+- STUCK GUARD NOW MEASURES MOTIONLESSNESS. Enemy tracks the furthest-left/right X and lowest Y since
+  activation; any outward movement resets stuckTimer. Prefabs raised to stuckRecycleSeconds: 20 as a
+  safety net only. Fly-throughs, sine wiggles and zigzags can no longer be deleted mid-flight.
+- BOSS PREFAB ROOT SCALE 1.2 -> 1. The visible sprite lives on the CHILD at scale ~0.36x0.40 of a
+  2.44x7.48 sprite (≈0.9 x 3.0 world units); the root's own renderer is disabled and reports phantom
+  bounds, which CameraHelper.FindSprite correctly ignores — but scale 1.2 inflated everything else.
+- BOSS ENTRY PATTERN Target -> Eased (BossEntryMovement.asset pattern 3): same endpoints, arrival
+  shaped by the easing curve so the boss settles into its hover line instead of stopping dead at it.
+- START NEW GAME NOW EMPTIES THE POOL. Game Over recycles only the ship; without this a second run
+  inherited whatever enemies/pickups were parked off-screen when the first ended, each one holding
+  wave pacing hostage. Same tidy as EndRun (§2.7 one cleanup path).
+- GAME OVER: unsubscribe → pool Return → Player = null, then GameOver(). A dead ship no longer sits in
+  play (that is what made pickups pass straight through) and no stale reference survives the run.
+- EVENT SYSTEM OWNERSHIP SETTLED ON EVERY PASS + re-queued when a run ends, so the menu's buttons work
+  with exactly one keeper regardless of which EventSystem woke first (§2.7).
+- FindObjectsByType(FindObjectsSortMode.None) replaced by FindObjectsByType<T>() everywhere: Unity
+  6000.5 deprecated the sort-mode overload (12 CS0618 warnings gone; only the intended [SerializeField]
+  CS0649 warnings remain, 27 total, 0 errors).
+
+Nothing to click in the Inspector for any of the above. Play-test protocol unchanged: STOP Play → let
+Unity reimport/compile → Play in Main.unity → New Game → difficulty → Start. Report every red line and
+any yellow line, plus a screenshot at HP 0 and one during the boss fight.

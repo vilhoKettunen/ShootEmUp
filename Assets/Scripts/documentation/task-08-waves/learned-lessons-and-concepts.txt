@@ -71,3 +71,18 @@ An exit line BELOW bottom − own half-height (not bottom − extra margin) is w
 IsOnScreen and recycling agree; a generous margin keeps invisible objects counting as
 in-play and stalls pacing. Objects publish IsOnScreen once per frame in their own Update
 (cached camera + sprite, §2.6); the wave layer reads flags — it never scans transforms.
+
+## 2026-12-07 lesson: movement patterns that HOLD need an exit
+MovementPatterns.GetPosition normalizes five patterns. Straight/Sine/Patrol keep producing new
+positions forever (Patrol is bounded, so it never leaves). Target and Eased CLAMP at their
+destination — the object arrives and stops moving. Consequences worth remembering:
+- Anything using Target must have a targetOffset long enough to carry it OUT of the camera view, or
+  it parks inside the screen forever. Only the stuckRecycleSeconds safety net then removes it, which
+  looks to a player like "enemies vanish on a timer" rather than by position.
+- Wave and boss pacing count ACTIVE gameplay objects; parked objects therefore stall the chain, and
+  the watchdog eventually says "Continuing anyway" — so waves can start during a boss fight even
+  though the code says they must not. The bug was in an .asset, not in the gate.
+- Rule of thumb: pick the pattern by what leaves the screen. Straight (dir down) for fly-throughs,
+  Sine for wiggling fly-throughs, Target only when the destination is off-screen or you add your own
+  exit afterwards, Patrol only for things meant to stay (the boss), which is why the boss alone is
+  excluded from the stuck guard.

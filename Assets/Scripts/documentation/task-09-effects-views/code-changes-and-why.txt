@@ -71,3 +71,11 @@ TASK 9 — Effects, views, audio/VFX · Code changes & why (rule refs §2.x)
   Health (right,-200); BossBar 700x36 at y-124. Rect bands were measured so nothing overlaps: Score
   occupies y -5..-59, BossBar -106..-142. Stray negative TMP m_margin values were zeroed (a negative
   margin shrinks the text rect and reads as clipping).
+
+## Update 2026-12-07 round 8 — HUD crowding measured, not guessed
+- [x] Text_Health moved from x=-200 to x=-620 (right anchor), Lives/Bombs to ±460. At the reference
+      1920x1080 with CanvasScaler match 1, Health's rect (-780..-520) overlapped Bombs' rect
+      (330..590) by ~60 units — that is why the top row still read as crowded. Bands now: Lives
+      -590..-330, Score -160..160, Bombs 330..590, Health -780..-520; Weapon/Level at +200 stacked
+      y -32 / -116; BossBar y -124. Teaching point: with a pixel-matched scaler you can compute the
+      rects by hand (anchoredPosition ± sizeDelta/2) and prove there is no overlap instead of nudging.

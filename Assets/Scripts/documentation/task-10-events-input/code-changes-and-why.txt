@@ -54,3 +54,19 @@ TASK 10 — Events, InputController, game state · Code changes & why (§2.x ref
 7. Test scaffolding deletion (:30-50, :129-160, :180-225, debugText, enableTestSpawns) + TestDummy.cs/prefab
    - WHY §2.8 (17 serialized fields is exactly what the rule fights) and §2.7 (TestDummy wrote to HUD from
      enemy code). Waves + pooled player replace every test spawn.
+
+## Update 2026-12-07 round 8 — death flow and the last "2 event systems" spam
+- [x] HandlePlayerDied no longer bails on !isPlaying: it always accounts for the dead ship, and only
+      the run-flow branch (respawn / game over) is gated. A death outside a run used to leave a dead
+      ship active in the world; Collectable.OnCollision refuses pickups to a dead ship, so drops
+      passed through — "I can't pick up upgrades anymore" (§2.7: AC owns game state and lifecycle).
+- [x] On the LAST life the ship is returned to the pool before Game Over. Pooled objects leave play
+      through one door; a corpse left in play is invisible to rules but still present (§pool spine).
+- [x] HandleHealthChanged clamps (current, max) to 0..max and PushHudState now reads the new
+      PlayerController.CurrentHitPoints snapshot instead of MaxHitPoints. "HP: -1" came from showing
+      raw internal state; presentation clamps at the boundary (§2.7).
+- [x] ReconcileEventSystemNextFrame settles EventSystem ownership on EVERY pass, including mid-run:
+      an authored "EventSystem" beside ours wins and ours is destroyed (deferred, never during
+      EventSystem.Update), then GateUiInputModule re-applies. Earlier rounds only repaired a DEAD
+      owned reference, so boot's fallback stayed alive next to Main.unity's authored system and uGUI
+      warned once per frame for the whole session (§2.7 one owner; §2.6 lifecycle pass, not polling).

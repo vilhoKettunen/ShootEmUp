@@ -18,4 +18,4 @@ MonoBehaviour:
   amplitude: 0
   frequency: 0
   duration: 0
-  targetOffset: {x: 0, y: -6}
+  targetOffset: {x: 0, y: -24}

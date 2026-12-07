@@ -215,7 +215,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
     private void SweepStaleHubsAndUi()
     {
         ApplicationController bootHub = SingletonMono<ApplicationController>.CurrentSafe;
-        ApplicationController[] hubs = FindObjectsByType<ApplicationController>(FindObjectsSortMode.None);
+        ApplicationController[] hubs = FindObjectsByType<ApplicationController>();
         foreach (ApplicationController other in hubs)
         {
             if (other == null || other == this || other == bootHub) continue; // only foreign survivors
@@ -225,7 +225,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // UI canvases instantiated by a destroyed hub are children of that hub, but an old
         // UI root could sit at scene top level too: destroy any UIController not owned by
         // THIS hub. Lifecycle event, never per frame (§2.6).
-        UIController[] canvases = FindObjectsByType<UIController>(FindObjectsSortMode.None);
+        UIController[] canvases = FindObjectsByType<UIController>();
         foreach (UIController canvas in canvases)
         {
             if (canvas == null || canvas == Ui) continue;
@@ -249,7 +249,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// is that object's business (§2.7).</summary>
     private void EnsureSingleUiCanvas()
     {
-        UIController[] canvases = FindObjectsByType<UIController>(FindObjectsSortMode.None);
+        UIController[] canvases = FindObjectsByType<UIController>();
         foreach (UIController canvas in canvases)
         {
             if (canvas == null || canvas == Ui) continue;
@@ -512,6 +512,15 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// </summary>
     private void OnEnable()
     {
+        QueueEventSystemReconcile();
+    }
+
+    /// <summary>Queue ONE deferred ownership pass (queued flag + one-per-frame guard). Every path
+    /// that can change EventSystem ownership goes through here: scene load, and a run starting or
+    /// ending — Game Over hands the menu back to clicks, which is exactly when a second system left
+    /// over from boot starts warning (§2.6 lifecycle event, never per-frame polling).</summary>
+    private void QueueEventSystemReconcile()
+    {
         if (reconcileQueued) return; // one pass at a time
         reconcileQueued = true;
         StartCoroutine(ReconcileEventSystemNextFrame());
@@ -536,6 +545,12 @@ public class ApplicationController : SingletonMono<ApplicationController>
         if (lastReconcileFrame == Time.frameCount) yield break;
         lastReconcileFrame = Time.frameCount;
 
+        // FIXED 2026-12-07 round 8 ("There are 2 event systems in the scene" STILL spamming
+        // during a run): Main.unity authors its own EventSystem and this hub lives in
+        // DontDestroyOnLoad, so boot created OURS before that scene object woke up. The mid-run
+        // branch only repaired a DEAD owned reference — ours was alive, so the authored one stayed
+        // beside it forever and uGUI warned once per frame. Ownership is now settled on EVERY
+        // pass: exactly one keeper survives no matter when it appeared (§2.7 — one owner).
         if (isPlaying)
         {
             // Mid-run: ours is THE keeper unless it died with a scene — then adopt the
@@ -544,8 +559,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
             if (ownedEventSystem == null)
             {
                 UnityEngine.EventSystems.EventSystem[] live =
-                    UnityEngine.EventSystems.EventSystem.FindObjectsByType<UnityEngine.EventSystems.EventSystem>(
-                        FindObjectsSortMode.None);
+                    UnityEngine.EventSystems.EventSystem.FindObjectsByType<UnityEngine.EventSystems.EventSystem>();
                 if (live.Length > 0)
                 {
                     // FIXED 2026-12-07 round 6: adopt the scene-AUTHORED survivor when one
@@ -568,6 +582,34 @@ public class ApplicationController : SingletonMono<ApplicationController>
                     }
                 }
             }
+
+            // Round 8: ours alive but a SECOND system exists (the scene's authored one, which
+            // woke up after boot) → the authored object wins and ours is removed. Same deferred
+            // destruction rule as EnsureEventSystem; then re-gate so the survivor is active in
+            // the menu/pause/game-over states.
+            if (ownedEventSystem != null)
+            {
+                UnityEngine.EventSystems.EventSystem[] live =
+                    UnityEngine.EventSystems.EventSystem.FindObjectsByType<UnityEngine.EventSystems.EventSystem>();
+                int authored = -1;
+                for (int i = 0; i < live.Length; i++)
+                {
+                    if (live[i].gameObject.name == "EventSystem" && live[i] != ownedEventSystem)
+                    {
+                        authored = i;
+                        break;
+                    }
+                }
+                if (authored >= 0)
+                {
+                    ownedEventSystem.gameObject.SetActive(false);
+                    UnityEngine.Object.Destroy(ownedEventSystem.gameObject);
+                    ownedEventSystem = live[authored];
+                    SyncEventSystemStatics(ownedEventSystem);
+                }
+            }
+
+            GateUiInputModule();
             yield break; // mid-run: nothing else to reconcile
         }
 
@@ -653,8 +695,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
     private void EnsureEventSystem()
     {
         UnityEngine.EventSystems.EventSystem[] found =
-            UnityEngine.EventSystems.EventSystem.FindObjectsByType<UnityEngine.EventSystems.EventSystem>(
-                FindObjectsSortMode.None);
+            UnityEngine.EventSystems.EventSystem.FindObjectsByType<UnityEngine.EventSystems.EventSystem>();
 
         // Ours alive + nobody else → done. (Do NOT early-return when ours is alive and
         // duplicates exist: the whole point of this pass is to remove those.)
@@ -846,6 +887,12 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // Recover here: the scene is loaded by now. §2.6: resolved once, cached;
         // if the scene STILL has no camera, the hub's fallback takes over (§2.5).
         if (mainCamera == null) mainCamera = Camera.main ?? FallbackCamera;
+        // FIXED 2026-12-07 round 8: the UI canvas is pinned to whatever Camera.main was when the
+        // hub booted. If boot ran before this scene's camera existed, the canvas stayed bound to a
+        // fallback camera and every view drew outside the visible play area even though mainCamera
+        // recovered here. Re-bind on the start path too (one assignment, no lookup when already set
+        // §2.6) so the HUD always rides the camera the run is actually played with.
+        BindUiCamera();
         if (waveManager == null && ObjectPool != null && poolConfig != null)
         {
             BuildWavePipeline();
@@ -862,6 +909,13 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // 1) reload the config asset, 2) re-register any row whose instance is not in
         //    the pool, 3) adopt the registered instance as our player key.
         ReconcilePoolKeys();
+
+        // FIXED 2026-12-07 round 8: game over recycles the ship but leaves everything ELSE in play
+        // (enemies, obstacles, pickups parked off-screen), and nothing re-cleaned them on the next
+        // start. A new run then inherited stale active objects — visible or invisible depending on
+        // where they were left, and each one held wave pacing hostage until it finally timed out.
+        // "New game" now begins from an empty pool: the same tidy EndRun does (§2.7 one cleanup).
+        ObjectPool?.ReturnAll();
 
         isPlaying = true;
         isPaused = false;
@@ -966,12 +1020,19 @@ public class ApplicationController : SingletonMono<ApplicationController>
         UiViewHud.Instance?.UpdateBombs(Bombs);
         AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 1f, 0.45f); // deep boom via pitch-down
 
-        // Bomb grace: flying debris cannot kill during the screen-clear.
-        Player.IsInvulnerable = true;
-        StartCoroutine(ClearPlayerInvulnerabilityAfter(RespawnInvulnerability));
+        // Bomb grace: flying debris cannot kill during the screen-clear. Guarded like every
+        // other Player dereference — a bomb key pressed while no ship is in play must not throw
+        // (the check above only covers isPlaying/bombs, not whether a ship exists §2.7).
+        if (Player != null)
+        {
+            Player.IsInvulnerable = true;
+            StartCoroutine(ClearPlayerInvulnerabilityAfter(RespawnInvulnerability));
+        }
 
         foreach (SpaceObject obj in ObjectPool.EnumerateActive())
         {
+            // The ship is already excluded by the gameplay-type filter below, but keep the
+            // explicit skip: a bomb must never damage or recycle the player (§2.7 one rule).
             if (obj is PlayerController) continue;
 
             // Obstacle is deliberately NOT IDamageable (§2.3), so it needs its
@@ -1047,10 +1108,12 @@ public class ApplicationController : SingletonMono<ApplicationController>
         UiViewHud.Instance?.UpdateLevel(level);
     }
 
-    /// <summary>HP change → HUD health readout.</summary>
+    /// <summary>HP change → HUD health readout. Clamped (§2.7: the hub owns how game state is
+    /// presented): TakeDamage can hand us a negative final value on the killing blow, and "HP: -1"
+    /// on screen reads as a bug even though it is mathematically correct.</summary>
     private void HandleHealthChanged(int current, int max)
     {
-        UiViewHud.Instance?.UpdateHealth(current);
+        UiViewHud.Instance?.UpdateHealth(Mathf.Clamp(current, 0, max));
     }
 
     /// <summary>
@@ -1060,19 +1123,20 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// </summary>
     private void HandlePlayerDied()
     {
-        if (!isPlaying) return;
-
-        // DEBOUNCE: Unity fires OnTriggerEnter2D AND OnCollisionEnter2D for the same
-        // overlap (both adapters in SpaceObject), so one crash can invoke Die() twice
-        // and this handler two times → "two player ships" (each death queued a respawn).
-        // IsAlive flips false inside base.Die() BEFORE the event is raised, so the
-        // second invocation sees a dead ship and stops here (§2.3 type-based state).
-        if (Player == null || !Player.IsAlive) return;
+        // FIXED 2026-12-07 round 8 ("after HP goes to 0 nothing happens, I just can't pick up
+        // upgrades anymore"): this used to bail out on !isPlaying. A death landing while the hub
+        // was momentarily not playing — or a leftover subscription from a recycled ship firing
+        // after EndRun — left a DEAD ship sitting in the world forever: invisible to the rules,
+        // still colliding, and Collectable.OnCollision refuses to hand pickups to a dead ship.
+        // The ship is now always accounted for; the run-flow branch below only runs mid-run.
+        if (Player == null || !Player.IsAlive) return; // debounce: second adapter of one crash
 
         ShowEffect(explosionColorID, Player.transform.position);
         AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 1f, 0.5f);
 
         InputController.Current?.SetGameplayInput(false); GateUiInputModule();
+
+        if (!isPlaying) return; // no run to continue: the ship is dead and that is fine
 
         if (Lives > 1)
         {
@@ -1084,7 +1148,23 @@ public class ApplicationController : SingletonMono<ApplicationController>
         {
             Lives = 0;
             UiViewHud.Instance?.UpdateLives(0);
-            GameOver();
+
+        // FIXED 2026-12-07 round 8 ("after HP goes to 0 nothing happens to the player"): the dead
+        // ship stayed ACTIVE in the world while Game Over showed. SpaceObject's collision guards
+        // skip dead objects, so it blocked nothing — but Collectable.OnCollision also refuses a
+        // dead ship, so pickups passed straight through: exactly "I can't pick up upgrades anymore".
+        // A last life means the run is over, so the ship leaves play NOW. Unsubscribe FIRST: Return
+        // raises OnObjectReturned and ResetObject may raise events this class listens to (§2.7).
+        UnsubscribePlayerEvents();
+        ObjectPool.Return(Player);
+        Player = null; // no live ship: every later Player dereference is guarded
+
+        // Wave pacing needs the death event even when the run ends here, so notify directly:
+        // HandleEnemyDied's own NotifyObjectLeft can bail on its debounce, and a missed beat would
+        // hang the boss-fight wait (§2.7 one choke point per fact).
+        wavePlayer?.NotifyObjectLeft();
+
+        GameOver();
         }
     }
 
@@ -1220,6 +1300,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
         view?.Show();
 
         AudioController.Instance.PlayTrack("Jing3", 1f, 1f);
+
+        // Round 8: the run just ended, so gameplay input is off and the menu buttons must work
+        // again — settle EventSystem ownership NOW instead of waiting for a scene load. The pass
+        // runs next frame (deferred destruction rule) and re-applies GateUiInputModule itself.
+        QueueEventSystemReconcile();
     }
 
     /// <summary>Abort the run (menu return): waves + pool tidied, time restored.</summary>
@@ -1472,7 +1557,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
         UiViewHud.Instance?.UpdateBombs(Bombs);
         if (Player != null)
         {
-            UiViewHud.Instance?.UpdateHealth(Player.MaxHitPoints);
+            // Round 8: show the CURRENT HP, clamped to a legal range — never MaxHitPoints, which
+            // painted "HP: 50" over a ship that had already taken damage. The clamp also covers a
+            // dead pooled instance's leftover negative value (domain reload is off, so fields
+            // persist between Play sessions). Health is game state and this hub owns it (§2.7).
+            UiViewHud.Instance?.UpdateHealth(Mathf.Clamp(Player.CurrentHitPoints, 0, Player.MaxHitPoints));
         }
     }
 }

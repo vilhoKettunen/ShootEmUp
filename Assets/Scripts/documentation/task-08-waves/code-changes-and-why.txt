@@ -82,3 +82,13 @@ manager/controller (§2.7), everything spawned from pool prefabs, zero hand-plac
   aspect ~1.78 the band is about +-24.8 while the sweep peaks near +-20.8, so it stays visible.
 - Teaching point: "spread out" needs BOTH axes. Spawning everything at one Y with X spread gives a
   single line no matter how wide the screen is; the row index must drive Y as well as slot drives X.
+
+## Update 2026-12-07 round 8 (late) — damage can no longer be counted twice
+- [x] Enemy.TakeDamage now returns immediately when the enemy is inactive or already dead. Why:
+      SpaceObject raises its collision hook from BOTH OnTriggerEnter2D and OnCollisionEnter2D, and
+      several bullets overlap one enemy in the same physics step. Each extra hit subtracted HP again
+      and called Die() again — double score, double drop, a second ObjectPool.Return on an instance
+      already queued, and a boss bar sliding past zero ("HP: -1"). State decides, not event order (§2.3).
+- [x] health is clamped to 0 before Die() so nothing downstream ever reads a negative HP.
+- [x] PlayerController.TakeDamage announces Mathf.Clamp(hitPoints, 0, startHitPoints): the internal
+      subtraction stays honest while presentation stays legal (§2.7 presentation boundary).

@@ -1,4 +1,4 @@
-﻿%YAML 1.1
+%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!1 &8880836593133381193
 GameObject:
@@ -186,7 +186,7 @@ MonoBehaviour:
   contactDamage: 2
   weapon: {fileID: 11400000, guid: b50516f61890ac64aa53df6fa9317905, type: 2}
   fireInterval: 1.8
-  stuckRecycleSeconds: 14
+  stuckRecycleSeconds: 20
   movementParameters: {fileID: 11400000, guid: c0ffee000000000000000000000000e2, type: 2}
 --- !u!1 &8890740404370935906
 GameObject:

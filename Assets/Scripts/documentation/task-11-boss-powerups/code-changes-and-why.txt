@@ -69,3 +69,16 @@ TASK 11 — Boss, roster, drops, bombs, obstacles · Code changes & why (§2.x r
       sprite half-height → boss flies above the middle of the screen. §2.6: measured once per spawn.
 - [x] No-camera fallback keeps unbounded patrol bounds but logs a warning instead of inventing numbers —
       better a moving boss than a silent invisible one (§2.5 any scene must boot).
+
+## Update 2026-12-07 round 8 — the Dropper's movement data was the pacing bug
+- [x] DropperMovement.asset targetOffset (0,-6) -> (0,-24). Why: pattern 2 is MoveToTarget, which
+      travels to origin + offset and then HOLDS. Six units of travel ends ~2.4s after spawn, inside
+      the view, so every dropper parked forever in mid-screen; it never crossed a recycle line, so
+      only the stuckRecycleSeconds=14 safety net removed it — which is exactly what looked to the
+      player like "enemies disappear on a timer instead of by position". Twenty-four units at speed
+      2.5 (~9.6s) carries it out through the bottom edge, so it now leaves BY POSITION and wave/boss
+      pacing waits on real clears (§data-driven: fix the asset, not the gate).
+- [x] BossTraverseMovement amplitude 13 -> 9.5: phase 2 adds 0.6*amplitude, so the sweep peaks near
+      ±15.2 against a visible band of ≈±24.8 — wide, but never pinned against the safety clamp.
+- [x] BossEnemy.Init reuses the base Enemy's cached spriteRenderer instead of FindSprite per pool
+      Get (§2.6: one reference, resolved in Awake).

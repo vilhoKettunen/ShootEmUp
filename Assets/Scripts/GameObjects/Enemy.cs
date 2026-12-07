@@ -46,11 +46,15 @@ public class Enemy : SpaceObject, IDamageable
 
     private int health;
 
-    /// <summary>Scene camera, cached once in Awake (§2.6). Used by the despawn rule.</summary>
-    private Camera mainCamera;
+    /// <summary>Scene camera, cached once in Awake (§2.6). Used by the despawn rule.
+    /// protected so a subclass that measures against the view (BossEnemy) can read the SAME
+    /// cached reference instead of calling Camera.main again.</summary>
+    protected Camera mainCamera;
 
-    /// <summary>Sprite renderer for bounds + on-screen checks — cached once in Awake (§2.6).</summary>
-    private SpriteRenderer spriteRenderer;
+    /// <summary>Sprite renderer for bounds + on-screen checks — cached once in Awake (§2.6).
+    /// protected for the same reason: BossEnemy derives its patrol band from these bounds and
+    /// must not re-Find the sprite on every pool Get.</summary>
+    protected SpriteRenderer spriteRenderer;
 
     /// <summary>World-space Y below which this enemy is recycled to the pool — computed
     /// once per pool Get from the camera + sprite bounds, never per frame (§2.6).</summary>
@@ -61,14 +65,22 @@ public class Enemy : SpaceObject, IDamageable
     private float exitMinX;
     private float exitMaxX;
 
-    /// <summary>Seconds an enemy may sit visibly on screen without ever reaching an
-    /// exit edge before it is force-recycled (0 = never). Serialized because the
-    /// Dropper's Target hover genuinely loops inside the view — without this its
-    /// wave would block pacing forever (§memory hygiene).</summary>
+    /// <summary>Seconds an enemy may sit visibly on screen WITHOUT MOVING before it is
+    /// force-recycled (0 = never). Safety net only: with sane movement data every enemy reaches an
+    /// exit edge, so this should never fire (§memory hygiene: nothing lives in play forever).</summary>
     [SerializeField] private float stuckRecycleSeconds = 14f;
 
-    /// <summary>Counts visible-on-screen time for the stuck guard; reset on Init.</summary>
+    /// <summary>Counts visible-on-screen time for the stuck guard; reset on Init AND whenever the
+    /// object makes progress toward an edge (see UpdateDespawn round 8).</summary>
     private float stuckTimer;
+
+    /// <summary>Furthest-left / furthest-right X and lowest Y seen since this enemy was activated.
+    /// The stuck guard compares against these: any outward movement resets its clock, so the timer
+    /// measures MOTIONLESSNESS instead of lifetime (round 8: enemies vanished on a timer). Reset in
+    /// Init() to the spawn position (§2.6 — plain floats, no lookups).</summary>
+    private float furthestLeftX;
+    private float furthestRightX;
+    private float lowestY;
 
     /// <summary>True while this enemy's CENTER is inside the camera view — updated
     /// ONCE per frame here (the shared Update), so wave pacing can wait for enemies
@@ -162,19 +174,28 @@ public class Enemy : SpaceObject, IDamageable
     /// <summary>
     /// Applies damage. At 0 HP the enemy dies — Die() (virtual, the shared
     /// death ritual) which for a pooled enemy means Return-to-pool.
+    /// FIXED 2026-12-07 round 8: dead/inactive enemies take NO damage at all. SpaceObject raises
+    /// its collision hook from BOTH OnTriggerEnter2D and OnCollisionEnter2D, and several bullets can
+    /// overlap one enemy in the same physics step — each of them used to subtract HP and call Die()
+    /// again. The second Die() re-raised OnEnemyDied (score counted twice) and returned an object
+    /// that was already queued, and the boss bar kept sliding past zero ("HP: -1") long after the
+    /// kill — which is also why the boss fight never ended cleanly (§2.3 state decides, not order).
     /// </summary>
     public virtual void TakeDamage(int amount)
     {
+        if (!IsActive || !IsAlive) return; // one kill per life: later hits land on nothing
+
         health -= amount;
         Debug.Log($"[Enemy] '{name}' took {amount} damage → HP: {health}");
 
-        if (IsAlive && health > 0)
+        if (health > 0)
         {
             OnHealthChanged?.Invoke(health, startHealth);
         }
 
         if (health <= 0)
         {
+            health = 0; // never report or display a negative HP (§2.7 presentation clamps at 0)
             Die();
         }
     }
@@ -231,6 +252,14 @@ public class Enemy : SpaceObject, IDamageable
 
         IsOnScreen = true; // just spawned above the top edge: treat as "still in play"
         stuckTimer = 0f;   // fresh spawn: the stuck-recycle clock starts now
+
+        // Round 8: seed the progress extremes at the spawn position so the very first frames count
+        // as motionless only if the object truly does not move. Without seeding, furthestLeftX would
+        // start at 0 and an enemy spawning far right would "progress" instantly forever.
+        Vector3 spawn = transform.position;
+        furthestLeftX = spawn.x;
+        furthestRightX = spawn.x;
+        lowestY = spawn.y;
 
         StopFiring();
         StartFiring();
@@ -390,15 +419,26 @@ public class Enemy : SpaceObject, IDamageable
             return;
         }
 
-        // Stuck guard: visible but never progressing toward an edge. The Boss hovers
-        // inside its band for the whole fight and is EXCLUDED — it must survive until
-        // killed, and boss-fight pacing waits for its death on purpose (§2.7).
+        // Progress bookkeeping: outward movement in either axis counts as progress (cached floats,
+        // comparisons only — no lookups §2.6). FIXED 2026-12-07 round 8: the stuck clock used to run
+        // on elapsed time alone, so an enemy that was still visibly flying got deleted 14s after
+        // spawn ("enemies disappear on a timer, not by position"). It now counts only while the
+        // object makes NO PROGRESS toward an edge, so fly-throughs, sine wiggles and zigzags are
+        // never touched; only an object parked at its destination forever is recycled.
+        bool progressed = pos.x < furthestLeftX || pos.x > furthestRightX || pos.y < lowestY;
+        if (pos.x < furthestLeftX) furthestLeftX = pos.x;
+        if (pos.x > furthestRightX) furthestRightX = pos.x;
+        if (pos.y < lowestY) lowestY = pos.y;
+
+        // Stuck guard: visible AND motionless for stuckRecycleSeconds. The Boss hovers inside its
+        // band for the whole fight and is EXCLUDED — it must survive until killed, and boss-fight
+        // pacing waits for its death on purpose (§2.7).
         if (stuckRecycleSeconds > 0f && IsOnScreen && !(this is BossEnemy))
         {
-            stuckTimer += Time.deltaTime;
+            stuckTimer = progressed ? 0f : stuckTimer + Time.deltaTime;
             if (stuckTimer >= stuckRecycleSeconds)
             {
-                Debug.Log("[Enemy] '" + name + "' stayed on screen without leaving for " +
+                Debug.Log("[Enemy] '" + name + "' stayed on screen WITHOUT MOVING for " +
                     stuckRecycleSeconds + "s — recycling to keep wave pacing moving.");
                 Deactivate();
                 SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);

@@ -81,3 +81,12 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - [ ] Play-test in Main.unity: boss should sweep nearly the full width above the midpoint, never leave
       the screen, and stay reachable for the whole fight; next wave only after it dies.
 - [ ] Confirm nothing spawns below the mid line during normal waves (rows enter across the upper half).
+
+## Round 8 late fixes (no Unity action needed — all data/code)
+- [x] stuckRecycleSeconds 14 -> 20 on all five enemy prefabs. The guard now measures MOTIONLESSNESS
+      (see Enemy.UpdateDespawn), so it is a safety net rather than a timer that deletes flying ships.
+- [x] BossEntryMovement.asset pattern Target(2) -> Eased(3): identical endpoints, arrival shaped by
+      the easing curve, so the boss settles into its hover line instead of stopping dead at it.
+- [x] Boss.prefab root scale 1.2 -> 1: with a 2.44x7.48 sprite the boss was ~2.9 x 8.9 world units —
+      nearly a third of the 30-unit view height, and its collider half-width ate most of the patrol
+      band (±23.5 instead of ±26). Gameplay sprites are authored at scale 1 like every other prefab.
