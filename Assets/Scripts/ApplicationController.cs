@@ -142,7 +142,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
                 // 5 would compute spawn/despawn lines against a different view than the game.
                 fallbackCamera.orthographicSize = 15f;
                 fallbackCamera.clearFlags = CameraClearFlags.SolidColor;
-                fallbackCamera.transform.position = new Vector3(0f, 0f, -10f);
+                // Round 7: authored scene cameras now sit at z=-30 so the UI canvas (plane
+                // distance 20 in front of its camera) lands at world z=-10, BEHIND the
+                // gameplay plane z=0. A fallback camera must match, or spawn/despawn math and
+                // sprite draw order differ between a scene with a camera and one without (§2.5).
+                fallbackCamera.transform.position = new Vector3(0f, 0f, -30f);
             }
             return fallbackCamera;
         }
@@ -225,18 +229,32 @@ public class ApplicationController : SingletonMono<ApplicationController>
         foreach (UIController canvas in canvases)
         {
             if (canvas == null || canvas == Ui) continue;
+            // FIXED 2026-12-07 round 7: an old hub can survive DontDestroyOnLoad with its UI
+            // canvas parented UNDER it, so "is this canvas mine?" by walking parents always
+            // answered no and nothing was removed — two canvases kept competing. Ownership is
+            // decided by the root transform: everything boot instantiates lives at scene top
+            // level; a child of a hub belongs to that (foreign) hub.
+            if (canvas.transform.parent != null) continue; // belongs to some other object
             Destroy(canvas.gameObject);
         }
     }
 
     /// <summary>After the sweep, guarantee exactly ONE UIController in the scene: ours.
-    /// Catches an orphan canvas Unity left behind when its hub GameObject was torn down.</summary>
+    /// Catches an orphan canvas Unity left behind when its hub GameObject was torn down —
+    /// such an orphan has NO parent, because its hub is gone.
+    /// FIXED 2026-12-07 round 7 (verifier pass): this used to destroy EVERY UIController that
+    /// was not ours, including canvases parented under a foreign hub — which contradicted the
+    /// sweep above and also deleted a hand-placed UI prefab instance that a scene author left
+    /// in. Ownership stays "top level = boot's canvas or an orphan"; a child of another object
+    /// is that object's business (§2.7).</summary>
     private void EnsureSingleUiCanvas()
     {
         UIController[] canvases = FindObjectsByType<UIController>(FindObjectsSortMode.None);
         foreach (UIController canvas in canvases)
         {
-            if (canvas != null && canvas != Ui) Destroy(canvas.gameObject);
+            if (canvas == null || canvas == Ui) continue;
+            if (canvas.transform.parent != null) continue; // owned by whatever parents it
+            Destroy(canvas.gameObject);
         }
     }
 
@@ -288,6 +306,24 @@ public class ApplicationController : SingletonMono<ApplicationController>
         {
             Ui = Instantiate(uiPrefab).GetComponent<UIController>();
             Ui.Init();
+
+            // FIXED 2026-12-07 round 7 ("the HUD prefab looks right but the game shows it in
+            // the bottom-left corner"): our canvas instantiates at world (0,0,0) — the same
+            // spot as the gameplay plane. A Screen Space - Camera canvas is NOT drawn at its
+            // own transform; Unity places it in front of the assigned camera at PlaneDistance.
+            // With no camera assigned uGUI falls back to "the first enabled camera", which can
+            // be any decorative camera — so the whole UI landed outside the visible play area.
+            // Assigning Camera.main (a one-time Find, boot only §2.6) pins it to the gameplay
+            // camera; PlaneDistance must be BIGGER than the distance from the camera to the
+            // gameplay plane z=0, otherwise sprites at z=0 draw OVER the UI: with the scenes'
+            // camera at z=-30, distance 20 would have parked the canvas at z=-10 — behind every
+            // enemy and starfield. 35 puts it at z=5, in front of gameplay, like an overlay.
+            Canvas uiCanvas = Ui.GetComponent<Canvas>();
+            if (uiCanvas != null && uiCanvas.renderMode == RenderMode.ScreenSpaceCamera)
+            {
+                uiCanvas.planeDistance = UiPlaneDistance;
+                BindUiCamera(); // assigns now if the scene camera already exists, else next frame
+            }
         }
         else
         {
@@ -490,6 +526,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
         yield return null;
         reconcileQueued = false;
 
+        // Screen Space - Camera canvases need their camera pinned to the GAMEPLAY camera
+        // (see Init round 7). One-time lazy bind, not a per-frame poll (§2.6): it ends after
+        // this pass once Camera.main exists — boot can run before the scene camera wakes.
+        BindUiCamera();
+
         // Skip if a pass already ran THIS frame (see lastReconcileFrame): the scene's
         // own EventSystem may have been adopted microseconds ago by the sibling pass.
         if (lastReconcileFrame == Time.frameCount) yield break;
@@ -549,6 +590,34 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // the menu (dead buttons). GateUiInputModule reads isPlaying (§2.7: one owner).
         EnsureEventSystem();
         GateUiInputModule();
+    }
+
+    /// <summary>How far IN FRONT OF THE CAMERA the UI canvas is drawn (Screen Space - Camera).
+    /// The scenes' cameras sit at z=-30, so 35 places the canvas at world z=+5 — in front of the
+    /// gameplay plane z=0 where all sprites live. Measured from the camera, not from the origin:
+    /// a smaller value (20) parked the canvas at z=-10 and enemies drew over the HUD (round 7,
+    /// verifier pass).</summary>
+    private const float UiPlaneDistance = 35f;
+
+    /// <summary>Pins the UI canvas to the gameplay camera. A Screen Space - Camera canvas is
+    /// drawn in front of ITS ASSIGNED camera at planeDistance — with no assignment uGUI falls
+    /// back to "the first enabled camera", which may be any decorative camera, and that is how
+    /// the HUD ended up outside the visible play area (round 7). Called from Init and from the
+    /// deferred lifecycle pass: Camera.main can still be null at boot (§2.6 — one lazy Find per
+    /// pass at most, never per frame; once assigned we never look again).</summary>
+    private void BindUiCamera()
+    {
+        if (Ui == null) return;
+        Canvas uiCanvas = Ui.GetComponent<Canvas>();
+        if (uiCanvas == null || uiCanvas.renderMode != RenderMode.ScreenSpaceCamera) return;
+
+        // The plane distance is a property of THIS camera's position, so it is re-asserted on
+        // every pass — pure assignment, no lookup (§2.6).
+        uiCanvas.planeDistance = UiPlaneDistance;
+        if (uiCanvas.worldCamera != null) return; // already pinned: no repeated Find (§2.6)
+
+        UnityEngine.Camera cam = UnityEngine.Camera.main;
+        if (cam != null) uiCanvas.worldCamera = cam;
     }
 
     /// <summary>Fallback EventSystem name. FIXED 2026-12-07 round 6b: ours must NOT be named
@@ -1087,8 +1156,8 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         // Player start: near the BOTTOM of the view, on the gameplay plane z=0.
         // ViewportToGameplayPlane uses viewport depth -cam.z so the point lands ON
-        // the camera plane (the old z=0 read sat 10 units BEHIND an ortho camera at
-        // z=-10 and projected far below the visible bottom — same class of bug as
+        // the camera plane (the old z=0 read sat behind an ortho camera at z=-30 and
+        // projected far below the visible bottom — same class of bug as
         // the boss hover; see CameraHelper.GetWorldTopY).
         Vector3 bottom = CameraHelper.ViewportToGameplayPlane(mainCamera, new Vector3(0.5f, 0.1f, 0f));
         Player.transform.position = bottom;

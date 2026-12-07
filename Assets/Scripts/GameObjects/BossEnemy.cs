@@ -118,10 +118,10 @@ public class BossEnemy : Enemy
 
                 // Hover line: FIXED 2026-12-07 (the boss sat at the BOTTOM of the screen).
                 // The old formula read the camera's TOP edge through ViewportToWorldPoint
-                // at z=1 while the camera sits at z=-10 — that projects the point 11 units
-                // in FRONT of the camera, i.e. way below the visible top (ortho cameras
-                // project along +z from their own plane). Correct math: top edge =
-                // cam.transform.position.y + orthographicSize; hover = midpoint plus a
+                // at z=1 while the camera sits far behind the gameplay plane (z=-30) — that
+                // projects the point deep in FRONT of the camera, i.e. way below the visible
+                // top (ortho cameras project along +z from their own plane). Correct math:
+                // top edge = cam.transform.position.y + orthographicSize; hover = midpoint plus a
                 // fraction of the half-height, so the boss always flies above the middle.
                 float halfHeight = sr != null ? sr.bounds.extents.y : 1.5f;
                 float topY = cam.transform.position.y + cam.orthographicSize;

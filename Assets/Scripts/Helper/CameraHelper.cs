@@ -97,11 +97,40 @@ public static class CameraHelper
     }
 
     /// <summary>
+    /// Spawn Y for one row of a wave. FIXED 2026-12-07 round 7: the play area grew to
+    /// orthographic size 15 (view height 30 world units) while every row still entered at the
+    /// SAME top edge, so enemies stacked into one horizontal band. A wave's rows now enter
+    /// spread across the UPPER HALF of the view: row 0 keeps the classic off-screen entry just
+    /// above the top edge, and the LAST row enters right at the vertical middle (y = camera
+    /// center), evenly spaced in between. Rows therefore occupy ~7 world units of separation
+    /// instead of ~1.4 — a real multi-row formation — while still travelling downward past the
+    /// player. Pure arithmetic on cached camera values: no Find, no GetComponent (§2.6), and it
+    /// is called once per spawn event, never per frame.
+    /// </summary>
+    public static float GetSpawnRowY(Camera cam, SpriteRenderer sr, int row, int totalRows)
+    {
+        if (cam == null || totalRows <= 1 || row <= 0)
+        {
+            // Classic entry: fully above the top edge so the object flies in naturally.
+            float pushAbove = sr != null ? Mathf.Max(0.5f, sr.bounds.size.y * 0.75f) : 0.5f;
+            return GetWorldTopY(cam) + pushAbove;
+        }
+
+        // Full span from just above the top edge down to the camera's vertical centre, divided
+        // by (totalRows - 1) so the last row lands exactly on the mid line. orthographicSize is
+        // half the view height, so this scales with any camera size automatically.
+        float top = GetWorldTopY(cam);
+        float entryAbove = sr != null ? Mathf.Max(0.5f, sr.bounds.size.y * 0.75f) : 0.5f;
+        float span = cam.orthographicSize + entryAbove;
+        return top + entryAbove - (row / (float)(totalRows - 1)) * span;
+    }
+
+    /// <summary>
     /// The camera's TOP edge in WORLD space: transform.position.y + orthographicSize.
     /// Do NOT read it through ViewportToWorldPoint(..., z=1): an orthographic camera
-    /// projects along +z from its own plane (usually at z=-10), so a point at z=1 is
-    /// 11 units IN FRONT of the camera — far below the visible top. That bug parked
-    /// the boss at the bottom of the screen (2026-12-07).
+    /// projects along +z from its own plane (the scenes' cameras sit at z=-30), so a
+    /// point at z=1 is 31 units IN FRONT of the camera — far below the visible top.
+    /// That bug parked the boss at the bottom of the screen (2026-12-07).
     ///
     /// The depth rule for ViewportToWorldPoint in this project: viewport depth =
     /// -camera.transform.position.z lands exactly on the gameplay plane z=0. Use it

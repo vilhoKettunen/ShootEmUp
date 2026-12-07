@@ -137,6 +137,14 @@ public class UIController : MonoBehaviour
     /// <summary>
     /// Parents a UI view under its assigned canvas layer root, resets its
     /// local transform to identity, and stretches it to fill the canvas.
+    ///
+    /// FIXED 2026-12-07 round 7 ("the HUD prefab looks right in the editor but the game
+    /// shows everything in one blob at the bottom-left corner"): offsetMin/offsetMax only
+    /// stretch a rect whose ANCHORS already span the parent (0,0)-(1,1). A view authored
+    /// with anchors (0,0)-(0,0) collapses to a zero-size rect sitting in the parent's
+    /// corner, and every child anchored to its own top edge then lands at the bottom-left
+    /// of the screen. Anchors are set HERE so correctness does not depend on how each view
+    /// prefab was authored (§2.7: UIController owns view placement).
     /// </summary>
     private void ParentUiObjectToLayerRoot(UiElement.ElementLayers uiLayer, GameObject guiObject)
     {
@@ -146,8 +154,13 @@ public class UIController : MonoBehaviour
         guiObject.transform.SetParent(layerRoot.transform);
         guiObject.transform.localScale = Vector3.one;
         guiObject.transform.localPosition = Vector3.zero;
-        guiObject.GetComponent<RectTransform>().offsetMax = Vector2.zero;
-        guiObject.GetComponent<RectTransform>().offsetMin = Vector2.zero;
+
+        RectTransform rect = guiObject.GetComponent<RectTransform>();
+        if (rect == null) return; // a view without a RectTransform cannot be stretched
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
     }
 
     /// <summary>Hides ALL instantiated views (stops their coroutines).</summary>

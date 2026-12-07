@@ -92,9 +92,12 @@ public class Obstacle : SpaceObject
         }
         else
         {
-            despawnY = float.MinValue;
-            exitMinX = float.MinValue;
-            exitMaxX = float.MaxValue;
+            // FIXED 2026-12-07 round 7: no usable camera must NEVER mean "never recycle" —
+            // the MinValue pair disabled the gate and obstacles parked far below the view,
+            // blocking boss-fight pacing (the stall log listed exactly these objects).
+            despawnY = -30f;
+            exitMinX = -40f;
+            exitMaxX = 40f;
         }
 
         IsOnScreen = true; // just spawned above the top edge: still in play
@@ -132,6 +135,16 @@ public class Obstacle : SpaceObject
         if (mainCamera != null)
         {
             IsOnScreen = CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera);
+
+            // FIXED 2026-12-07 round 7: recycle lines track the REAL view every frame — pure
+            // arithmetic on cached references (no Find/GetComponent §2.6), so a camera that
+            // appeared late or changed size can never leave objects un-recyclable.
+            Vector3 camCenter = mainCamera.transform.position;
+            float halfHeight = spriteRenderer != null ? spriteRenderer.bounds.extents.y : 1f;
+            float halfWidth = spriteRenderer != null ? spriteRenderer.bounds.extents.x : 1f;
+            despawnY = camCenter.y - mainCamera.orthographicSize - halfHeight;
+            exitMinX = camCenter.x - mainCamera.orthographicSize * mainCamera.aspect - halfWidth;
+            exitMaxX = camCenter.x + mainCamera.orthographicSize * mainCamera.aspect + halfWidth;
         }
 
         // Same memory-hygiene rule as Enemy.UpdateDespawn, owned locally (Obstacle is a

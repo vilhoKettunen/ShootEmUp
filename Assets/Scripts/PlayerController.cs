@@ -42,6 +42,10 @@ public class PlayerController : SpaceObject, IDamageable
     private int hitPoints;
     private Vector2 moveInput;
 
+    // Play-area clamp caches (§2.6: resolved lazily once, never re-found per frame).
+    private UnityEngine.Camera playAreaCamera;
+    private SpriteRenderer playAreaSprite;
+
     private Weapon currentWeapon;
     private int currentLevel = Weapon.MinLevel; // GLOBAL level — persists across weapon switches
     private float fireTimer;
@@ -157,6 +161,7 @@ public class PlayerController : SpaceObject, IDamageable
     {
         Vector3 movement = new Vector3(moveInput.x, moveInput.y, 0f);
         transform.position += movement * moveSpeed * Time.deltaTime;
+        ClampToPlayArea(); // the ship never leaves the visible play area (see below)
         CurrentPosition = transform.position; // aim snapshot for enemies/boss
 
         // Continuous fire: while the key is held, try to fire every frame.
@@ -169,6 +174,32 @@ public class PlayerController : SpaceObject, IDamageable
     }
 
     #endregion
+
+    /// <summary>
+    /// Keeps the ship INSIDE the visible play area. Bounds come from camera + sprite bounds,
+    /// measured lazily (§2.6: no Find/GetComponent per frame — Camera.main is a cached static
+    /// and only re-read while null, the same pattern Enemy/Obstacle use; the sprite renderer is
+    /// fetched once). Why clamp instead of wall colliders: the ship is POOLED and its motion is
+    /// this class's own responsibility (§2.7), and the orthographic view rectangle is exactly
+    /// what enemies/bullets recycle against too — one shared notion of "the play area".
+    /// </summary>
+    private void ClampToPlayArea()
+    {
+        if (playAreaCamera == null) playAreaCamera = Camera.main; // lazy once (§2.6)
+        if (playAreaCamera == null) return;
+        if (playAreaSprite == null) playAreaSprite = CameraHelper.FindSprite(gameObject); // once
+
+        Vector3 center = playAreaCamera.transform.position;
+        float halfH = playAreaCamera.orthographicSize;
+        float halfW = playAreaCamera.orthographicSize * playAreaCamera.aspect;
+        Vector2 ext = playAreaSprite != null ? playAreaSprite.bounds.extents : new Vector2(0.5f, 0.5f);
+
+        Vector3 pos = transform.position;
+        pos.x = Mathf.Clamp(pos.x, center.x - halfW + ext.x, center.x + halfW - ext.x);
+        pos.y = Mathf.Clamp(pos.y, center.y - halfH + ext.y, center.y + halfH - ext.y);
+        pos.z = 0f; // the gameplay plane: a pooled ship must never drift in depth
+        transform.position = pos;
+    }
 
     #region Firing (fireRate is the player's responsibility)
 

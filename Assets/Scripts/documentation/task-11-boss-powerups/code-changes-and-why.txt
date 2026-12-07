@@ -55,3 +55,17 @@ TASK 11 — Boss, roster, drops, bombs, obstacles · Code changes & why (§2.x r
 - [x] AsyncRunner drains cancellation instead of abandoning pending tasks (no "task failed").
 - [x] PoolSpaceObjects PlayersShip row colorID alpha → 0 (unset sentinel; no ship-by-color).
 - [x] BossEntryMovement speed 2 → 5 (entry dive ~4-5s instead of ~10s).
+
+## Update 2026-12-07 round 7 — boss bounds for the enlarged play area
+- [x] BossTraverseMovement.asset amplitude 7 -> 13 and speed 1.8 -> 2.6 so the patrol actually uses
+      the wider view (ortho size 15 → visible half-width ≈ 26.7 at 16:9). Data lives in the .asset, not
+      code (§2.8: tune feel in assets).
+- [x] Patrol bounds still come from CameraHelper.TryGetHorizontalBand(cam, sr, margin) measured ONCE per
+      pool Get: visible X band inset by sprite half-width + 0.4 margin → ≈ ±24.8; the sweep peaks at
+      hover ±13 plus phase-2 extra 0.6*amplitude ≈ ±20.8, so it stays inside without ever touching the
+      Mathf.Clamp safety net in Move(). Verified by the round-7 verifier pass.
+- [x] Hover line unchanged and still correct for the new camera height: top edge = cam.position.y +
+      orthographicSize (never a viewport point at z=1), hover = midpoint + 0.5 of the half-height, minus
+      sprite half-height → boss flies above the middle of the screen. §2.6: measured once per spawn.
+- [x] No-camera fallback keeps unbounded patrol bounds but logs a warning instead of inventing numbers —
+      better a moving boss than a silent invisible one (§2.5 any scene must boot).

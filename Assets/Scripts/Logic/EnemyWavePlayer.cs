@@ -246,7 +246,7 @@ public class EnemyWavePlayer
         {
             token.ThrowIfCancellationRequested();
 
-            SpawnRow(pixels, y, width);
+            SpawnRow(pixels, y, width, height);
 
             await Awaitable.WaitForSecondsAsync(wave.RowInterval * IntervalScale, token);
         }
@@ -257,6 +257,17 @@ public class EnemyWavePlayer
     /// with that ColorID and spawn it at a spread position above the camera.
     /// </summary>
     private void SpawnRow(Color32[] pixels, int row, int width)
+    {
+        // One-row wave: every spawn enters at the classic off-screen top edge.
+        SpawnRow(pixels, row, width, 1);
+    }
+
+    /// <summary>
+    /// One row of the grid: for each non-black pixel find the prefab registered
+    /// with that ColorID and spawn it at a spread position. `totalRows` is the wave's
+    /// row count — it drives the per-row entry height (CameraHelper.GetSpawnRowY).
+    /// </summary>
+    private void SpawnRow(Color32[] pixels, int row, int width, int totalRows)
     {
         // Count non-empty cells so CameraHelper spreads THIS row across the screen.
         int count = 0;
@@ -287,6 +298,11 @@ public class EnemyWavePlayer
 
             SpriteRenderer sr = CameraHelper.FindSprite(obj.gameObject);
             Vector3 pos = CameraHelper.GetSpawnPositionAbove(sr, camera, slot, count);
+
+            // Round 7: rows of the same wave enter at different heights so enemies spread
+            // over more rows in the enlarged view instead of stacking in one band (§2.6 —
+            // pure arithmetic per spawn event, no lookups).
+            pos.y = CameraHelper.GetSpawnRowY(camera, sr, row, totalRows);
 
             // Anti-clump: keep at least MinSpawnSpacing between neighbours in this row.
             pos.x = Mathf.Max(pos.x, lastX + MinSpawnSpacing);

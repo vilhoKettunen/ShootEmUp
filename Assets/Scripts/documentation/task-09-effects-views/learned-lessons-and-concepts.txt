@@ -34,3 +34,31 @@ TASK 9 — Effects, views, audio/VFX · What to learn (concepts)
 7. Canvas layers & RectTransform children for lives
    - Lives as pre-made children toggled by index (`i < amount`) avoids instantiating UI at runtime —
      teacher's trick; simple, allocation-free, inspector-minimal (§2.8 justified: assigned once).
+
+## 2026-12-07 lesson: how uGUI actually positions a RectTransform
+A child rect is defined by FOUR numbers per axis: anchorMin, anchorMax (the fraction of the PARENT its
+edges are pinned to), then offsetMin/offsetMax (or anchoredPosition + sizeDelta) which say where the
+edges sit RELATIVE to those anchors. Consequences that explain this round's bug:
+- anchorMin == anchorMax → a ZERO-SIZE rect pinned at that point; sizeDelta grows it around its pivot
+  but the pin stays. Anchors (0,0)-(0,0) therefore park everything in the parent's bottom-left corner.
+- Children anchor to their PARENT'S rect. If the parent is zero-size, every child anchored to "top"
+  measures from a point at the bottom-left → all texts overlap in one blob. Stretching the root to
+  (0,0)-(1,1) with sizeDelta 0 makes "top" mean the top of the screen again.
+- The editor preview draws a view prefab inside its OWN canvas, so a collapsed root can still look
+  fine in the prefab while being wrong once parented under UI.prefab. Always check the PARENT chain.
+
+## 2026-12-07 lesson: Screen Space - Camera, planeDistance and nested canvases
+- Render mode belongs to the ROOT canvas; nested canvases inherit how they are drawn and can only
+  override SORTING (m_OverrideSorting). So a view's nested Canvas never needs its own camera.
+- With render mode Screen Space - Camera and no assigned worldCamera, uGUI quietly uses "the first
+  enabled camera" — no warning, wrong placement. Assign the gameplay camera explicitly.
+- planeDistance is measured FROM THE CAMERA along its view axis: canvasWorldZ = cam.z + planeDistance.
+  Sprites at z=0 need planeDistance > |cam.z| to be drawn in front of them. Camera z=-30 → 35 gives
+  z=+5 (UI on top). This is why moving a camera requires re-checking every distance measured against it.
+
+## 2026-12-07 lesson: what survives Play mode in this project
+EditorSettings has play-mode DOMAIN RELOAD DISABLED. That means serialized FIELD values of scene/prefab
+instances persist across Play sessions, but transform edits made during Play are DISCARDED when Play
+stops (Unity restores the authored state). So dragging a RectTransform in Play to "fix" the HUD never
+persists — the permanent fix must live in the prefab YAML or in code that runs at boot. Teaching point:
+know which of the two kinds of change you are making before choosing where to fix it.

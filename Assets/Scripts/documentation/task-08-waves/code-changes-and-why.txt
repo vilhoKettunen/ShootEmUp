@@ -64,3 +64,21 @@ manager/controller (§2.7), everything spawned from pool prefabs, zero hand-plac
 - Stragglers parked at Y −281 came from a dead despawn gate (Camera.main null in Awake at boot):
   Enemy/Obstacle/Collectable/Bullet re-resolve the camera lazily while null — a rare Find, never
   per frame (§2.6), so recycle lines always exist and pacing can wait for real clears.
+
+## ROUND 7 (2026-12-07) — bigger play area: multi-row spawn spread + boss sweep width
+- CameraHelper.GetSpawnRowY(cam, sr, row, totalRows): row Y for one wave row. Row 0 keeps the
+  classic off-screen entry (top edge + sprite-height push); the LAST row enters exactly at the
+  camera's vertical centre; rows in between are evenly spaced by (totalRows - 1). Why divide by
+  totalRows - 1 and not totalRows: dividing by the count leaves the last row short of the target
+  line, which is what made six rows pile into ~7 units instead of using the upper half of a
+  30-unit-tall view. Pure arithmetic on cached camera values, called once per spawn event (§2.6).
+- EnemyWavePlayer.SpawnRow gained a totalRows parameter; the wave loop passes the texture height,
+  and pos.y now comes from GetSpawnRowY instead of always "above the top edge". The anti-clump X
+  rule (lastX + MinSpawnSpacing) is untouched — horizontal spread and vertical spread are separate
+  concerns (§2.7: the row layout decides WHERE, the wave player decides WHEN).
+- BossTraverseMovement.asset amplitude 7 -> 13, speed 1.8 -> 2.6 so the boss uses the wider view.
+  Bounds still come from CameraHelper.TryGetHorizontalBand (visible X band inset by sprite half
+  width + margin) measured once per pool Get, and Move() clamps X as a safety net — at ortho 15 /
+  aspect ~1.78 the band is about +-24.8 while the sweep peaks near +-20.8, so it stays visible.
+- Teaching point: "spread out" needs BOTH axes. Spawning everything at one Y with X spread gives a
+  single line no matter how wide the screen is; the row index must drive Y as well as slot drives X.

@@ -60,3 +60,10 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
       Unity 6000.5 — custom event + raise hook, same pattern as NotifyHealthChanged).
 - [x] Cap 20s with warning so a stuck object cannot freeze the endless loop forever.
 - [ ] Play-test: waves come one at a time; gap after each wave ≈ last enemy's flight.
+
+## Update 2026-12-07 round 7 — wave spread in the enlarged view
+- [x] CameraHelper.GetSpawnRowY added: rows enter across the upper half of the view (last row exactly at
+      the camera's vertical centre), spacing = (top + pushAbove) / (totalRows - 1). §2.6: arithmetic per
+      spawn event on cached camera values, no lookups.
+- [x] EnemyWavePlayer.SpawnRow takes totalRows and uses it for pos.y; horizontal anti-clump untouched.
+- [ ] Play-test: expect six visibly separated bands instead of one line at the top edge.

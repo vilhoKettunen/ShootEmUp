@@ -105,6 +105,19 @@ public class Enemy : SpaceObject, IDamageable
         if (mainCamera != null)
         {
             IsOnScreen = CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera);
+
+            // FIXED 2026-12-07 round 7 ("enemies still do not despawn outside the play area"):
+            // the recycle lines were computed ONCE in Init from whatever camera existed then.
+            // If boot ran before the scene camera, or a fallback camera was used, those lines
+            // never matched the REAL view and objects drifted forever. Recomputing here is pure
+            // arithmetic on cached references (camera position/size + sprite bounds) — no Find,
+            // no GetComponent (§2.6) — so the gate always tracks the actual visible rectangle.
+            Vector3 camCenter = mainCamera.transform.position;
+            float halfHeight = spriteRenderer != null ? spriteRenderer.bounds.extents.y : 0.5f;
+            float halfWidth = spriteRenderer != null ? spriteRenderer.bounds.extents.x : 0.5f;
+            despawnY = camCenter.y - mainCamera.orthographicSize - halfHeight;
+            exitMinX = camCenter.x - mainCamera.orthographicSize * mainCamera.aspect - halfWidth;
+            exitMaxX = camCenter.x + mainCamera.orthographicSize * mainCamera.aspect + halfWidth;
         }
 
         UpdateDespawn();
@@ -193,7 +206,8 @@ public class Enemy : SpaceObject, IDamageable
         // extra margin kept invisible enemies counting as "on screen" for pacing).
         // Sides: patterns that travel sideways (zigzag diagonals) exit left/right too.
         // The boss hovers inside its band and never crosses these lines.
-        SpriteRenderer sr = spriteRenderer ?? CameraHelper.FindSprite(gameObject);
+        if (spriteRenderer == null) spriteRenderer = CameraHelper.FindSprite(gameObject); // once (§2.6)
+        SpriteRenderer sr = spriteRenderer;
         float halfHeight = sr != null ? sr.bounds.extents.y : 0.5f;
         float halfWidth = sr != null ? sr.bounds.extents.x : 0.5f;
         if (mainCamera != null)
@@ -207,9 +221,12 @@ public class Enemy : SpaceObject, IDamageable
         }
         else
         {
-            despawnY = float.MinValue;
-            exitMinX = float.MinValue;
-            exitMaxX = float.MaxValue;
+            // FIXED 2026-12-07 round 7: no usable camera must NEVER mean "never recycle".
+            // The old MinValue/MaxValue pair disabled the gate entirely — exactly how enemies
+            // ended up parked hundreds of units below the view, blocking wave pacing.
+            despawnY = -30f;
+            exitMinX = -40f;
+            exitMaxX = 40f;
         }
 
         IsOnScreen = true; // just spawned above the top edge: treat as "still in play"

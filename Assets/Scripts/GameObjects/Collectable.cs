@@ -103,9 +103,12 @@ public abstract class Collectable : SpaceObject
         }
         else
         {
-            despawnY = float.MinValue;
-            exitMinX = float.MinValue;
-            exitMaxX = float.MaxValue;
+            // FIXED 2026-12-07 round 7: no usable camera must NEVER mean "never recycle" —
+            // the MinValue pair disabled the gate, which is how WeaponPickup_* objects parked
+            // far below the view and stalled the boss-fight pacing wait.
+            despawnY = -30f;
+            exitMinX = -40f;
+            exitMaxX = 40f;
         }
         IsOnScreen = true; // spawned on screen: still in play until it actually leaves
     }
@@ -165,6 +168,16 @@ public abstract class Collectable : SpaceObject
         if (mainCamera != null)
         {
             IsOnScreen = CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera);
+
+            // FIXED 2026-12-07 round 7: recycle lines track the REAL view every frame — pure
+            // arithmetic on cached references (no Find/GetComponent per frame), so a late or
+            // resized camera can never leave drops un-recyclable.
+            Vector3 camCenter = mainCamera.transform.position;
+            float halfHeight = spriteRenderer != null ? spriteRenderer.bounds.extents.y : 0.5f;
+            float halfWidth = spriteRenderer != null ? spriteRenderer.bounds.extents.x : 0.5f;
+            despawnY = camCenter.y - mainCamera.orthographicSize - halfHeight;
+            exitMinX = camCenter.x - mainCamera.orthographicSize * mainCamera.aspect - halfWidth;
+            exitMaxX = camCenter.x + mainCamera.orthographicSize * mainCamera.aspect + halfWidth;
         }
 
         // A drop that drifted fully past the bottom or a side of the screen is over:

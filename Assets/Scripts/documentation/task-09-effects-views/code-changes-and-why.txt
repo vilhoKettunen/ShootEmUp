@@ -38,3 +38,36 @@ TASK 9 — Effects, views, audio/VFX · Code changes & why (rule refs §2.x)
    WHY documented: endless-harder loop follows main.md literally; grading note says simple+justified beats
    feature count, so we skip the extra view rather than build an unused one. Difficulty menu is our own
    added view instead (task 8 doc).
+
+## ROUND 7 (2026-12-07) — the bottom-left HUD blob: two uGUI layout bugs, one manual-fix trap
+- ROOT RECT COLLAPSE. RectTransform anchors (0,0)-(0,0) make a ZERO-size rect pinned to its
+  parent's bottom-left corner; sizeDelta cannot rescue it because the anchors still pin the corner.
+  Every child anchored to ITS OWN top edge — (0.5,1)/(0,1)/(1,1) — then measures from that collapsed
+  point, so Score/Lives/Bombs/Weapon/Level/Health all pile into one blob at the bottom-left. That is
+  exactly what the user saw in-game while the prefab preview looked spread out (the preview draws the
+  view inside ITS OWN canvas; in-game it lives inside UI.prefab's canvas). Fix: stretch every root to
+  anchors (0,0)-(1,1), sizeDelta 0, pivot (0.5,0.5) — and UIController.ParentUiObjectToLayerRoot now
+  sets anchorMin/anchorMax itself so a mis-authored view can never collapse again (§2.7: UIController
+  owns placement, prefabs own content). Teaching point: "stretch" is an ANCHOR property; offsetMin/
+  offsetMax only move the edges of an already-stretched rect.
+- CANVAS WITH NO CAMERA. UI.prefab was Screen Space - Camera with m_Camera fileID 0, so uGUI silently
+  fell back to "first enabled camera" and drew the UI against a camera unrelated to the gameplay view.
+  ApplicationController.BindUiCamera() assigns Camera.main once (returns early when worldCamera is set,
+  no repeated Find §2.6) and re-asserts planeDistance; UI.prefab carries m_PlaneDistance: 35.
+- PLANE DISTANCE IS MEASURED FROM THE CAMERA, NOT THE ORIGIN. A Screen Space - Camera canvas is drawn
+  at cam.position + planeDistance along the view axis. Scenes' cameras now sit at z=-30 and the HUD
+  sprites live at z=0, so distance must exceed 30 for UI to be IN FRONT of gameplay: 20 parked the
+  canvas at z=-10 (behind every enemy), 35 puts it at z=+5. The verifier pass caught this — a lesson
+  worth keeping: when you move a camera, recompute anything measured relative to it.
+- NESTED CANVAS IS NOT A SECOND RENDER MODE. UIView_HUD carries its own Canvas (m_OverrideSorting: 1,
+  sortingOrder 100). Unity ignores render mode on nested canvases — the ROOT canvas decides how all of
+  its descendants are drawn — so the HUD follows our pinned camera automatically; only sorting is
+  overridden. Deleting it would be wrong; leaving it is the documented behaviour.
+- WHY A MANUAL IN-PLAY MOVE WAS NOT PERMANENT: dragging Pos X/Y in Play mode edits the CLONE, and
+  Play-mode changes are discarded when Play stops. Domain reload being OFF preserves SERIALIZED FIELDS,
+  not transform edits. Permanent fixes belong in the prefab YAML or in code — never in a Play session.
+- HUD LAYOUT AT REFERENCE 1920x1080 (CanvasScaler match 1 → canvas units = pixels): Lives (center,-400),
+  Score (center,0) 320x54, Bombs (center,+400); Weapon (left,+200,y-32), Level (left,+200,y-116);
+  Health (right,-200); BossBar 700x36 at y-124. Rect bands were measured so nothing overlaps: Score
+  occupies y -5..-59, BossBar -106..-142. Stray negative TMP m_margin values were zeroed (a negative
+  margin shrinks the text rect and reads as clipping).

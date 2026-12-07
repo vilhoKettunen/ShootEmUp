@@ -39,3 +39,11 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - Player death uses same explosion color; pickup sparkle on every collect.
 - Music: MenuIntro on boot, Track1 on New Game, Jing3 on boss wave, return handled by ReturnToMenu.
 - Pause view shows/hides with timeScale 0/1; Game Over shows score "0000000" + lap reached.
+
+## Update 2026-12-07 round 7 — UI layout fixes (all in prefabs/code, no Inspector work)
+- [x] Every view root + UI.prefab root stretched to anchors (0,0)-(1,1), sizeDelta 0, pivot (0.5,0.5);
+      UIController.ParentUiObjectToLayerRoot sets the anchors itself so a bad prefab cannot collapse.
+- [x] UI canvas pinned to Camera.main with planeDistance 35 (camera z=-30 → canvas at z=+5, in front).
+- [x] HUD children re-spread and measured so no rects overlap; stray negative TMP margins zeroed.
+- [ ] Play-test: HUD spread across the top from the FIRST frame; edit the prefab to move things — in-Play
+      dragging is discarded when Play stops (domain reload off keeps fields, not transforms).

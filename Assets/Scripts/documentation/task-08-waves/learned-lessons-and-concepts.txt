@@ -49,13 +49,16 @@ PURELY periodic delta around a FIXED center: Patrol(p,t) = (Amplitude*sin(2π*Fr
 
 ## 2026-12-07 lesson: orthographic viewport depth is distance along view space
 ViewportToWorldPoint(vx, vy, d) returns a point whose world z = cam.z + d (ortho).
-The camera sits at z=-10 and gameplay lives at z=0, so the correct viewport depth is
--cam.transform.position.z (= 10). Reading "top edge" with d=1 lands at world z=1 — 11
-units IN FRONT of the camera, i.e. far below the visible top: that parked the boss next
-to the player at the bottom. Correct helpers now: GetWorldTopY = cam.position.y +
-orthographicSize; ViewportToGameplayPlane forces world z=0; TryGetHorizontalBand centers
-on cam.position.x. Rule of thumb: never compare world positions computed at a viewport
-depth that is not the gameplay plane.
+The gameplay plane lives at z=0 and the scene cameras sit BEHIND it, so the correct
+viewport depth is always -cam.transform.position.z. Reading "top edge" with d=1 lands
+at world z=1 — far in front of the camera, i.e. way below the visible top: that parked
+the boss next to the player at the bottom. Correct helpers now: GetWorldTopY =
+cam.position.y + orthographicSize; ViewportToGameplayPlane forces world z=0;
+TryGetHorizontalBand centers on cam.position.x. Rule of thumb: never compare world
+positions computed at a viewport depth that is not the gameplay plane. The camera's z
+moved from -10 to -30 in round 7 (so the UI canvas at plane distance 20 lands behind
+the sprites) — which is exactly why this lesson says to read cam.z instead of assuming
+a fixed value: hardcoded "10" comments would have gone stale.
 
 ## 2026-12-07 lesson: one choke point beats per-object bookkeeping
 "Wave cleared" needs every exit path (death, off-screen recycle, pickup) to report out.

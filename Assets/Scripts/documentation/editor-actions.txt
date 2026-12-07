@@ -591,3 +591,83 @@ menu, pause + game-over views) was authored directly as YAML text files.
 - Play-test protocol unchanged: STOP Play → click Unity (reimport) → wait for compile → Play in
   UITesting (or Main — recommended) → New Game → difficulty → Start. Expect: no event-system spam,
   one UI, enemies fire, waves clear without cap warnings, boss above halfway, lap 2 after the kill.
+
+## ROUND 7 (2026-12-07) — HUD blob at bottom-left, UI not editable from the prefab, huge map with
+## one spawn band, enemies never despawning, player flying off-view. All fixed in prefabs + code;
+## NO editor work needed except the usual reimport-and-play pass. Read this: it is the clearest
+## uGUI lesson of the course so far.
+
+- SYMPTOM "the UIView_HUD prefab looks right but the game shows one overlapping text blob in the
+  bottom-left corner". TWO independent causes, both real:
+  (1) ROOT RECT COLLAPSE. A RectTransform with anchorMin (0,0) AND anchorMax (0,0) is a zero-size
+      rect parked in its parent's bottom-left corner — sizeDelta then sets a size but the ANCHORS
+      still pin it to the corner. Every child anchored to ITS OWN top edge (0.5,1)/(0,1)/(1,1)
+      measures from that collapsed rect, so Score/Lives/Bombs/Weapon/Level/Health all pile into one
+      point at the bottom-left. Fix: roots stretched to anchors (0,0)-(1,1), sizeDelta 0, pivot
+      (0.5,0.5) in UI.prefab and every view prefab; and UIController.ParentUiObjectToLayerRoot now
+      sets anchorMin/anchorMax itself, so a wrongly authored view can never collapse again (§2.7:
+      UIController owns view placement, prefabs own content). Teaching point: offsetMin/offsetMax
+      only stretch a rect whose anchors already span the parent — "stretch" is an ANCHOR property.
+  (2) CANVAS HAD NO CAMERA. The UI canvas was Screen Space - Camera with m_Camera fileID 0, so
+      uGUI silently fell back to "first enabled camera" and drew the UI at a plane that had nothing
+      to do with the gameplay view. Fix: ApplicationController.BindUiCamera() assigns Camera.main
+      once (returns immediately when worldCamera is already set — no repeated Find §2.6), called
+      from Init() and from the deferred reconcile pass; planeDistance pinned to 20.
+- WHY YOUR MANUAL FIX WAS NOT PERMANENT: dragging Pos X/Y in Play mode edits the CLONE, not the
+  prefab, and Play-mode changes are discarded when Play stops (domain reload off keeps SERIALIZED
+  FIELDS, not transform edits). The permanent fix lives in the prefab YAML + code. Teaching point:
+  with domain reload disabled you get persistence of field values and loss of transform edits —
+  diagnose which one you are changing before deciding where to fix it.
+- VIEW LAYOUT (reference 1920x1080, CanvasScaler match 1 so canvas units = pixels): HUD row at the
+  top edge — Lives (center,-400), Score (center,0) 320x54, Bombs (center,+400); Weapon (left,+200)
+  and Level (left,+200,y-92); Health (right,-200); boss bar 700x36 at y-96. Stray TMP m_margin
+  values left over from earlier experiments were zeroed (a negative margin shrinks a text rect and
+  made labels read as clipped). MainMenu/Difficulty/PauseMenu/GameOver containers + buttons resized
+  to fit; their VerticalLayoutGroups use ChildControlWidth/Height OFF so authored sizes survive.
+- SYMPTOM "enemies still do not despawn outside the playing area": recycle lines were computed ONCE
+  in Init() against whatever camera existed at that moment (possibly none, possibly a fallback).
+  Enemy/Obstacle/Collectable now recompute despawnY/exitMinX/exitMaxX EVERY frame from cached refs
+  — pure arithmetic on camera position/size + sprite bounds, no Find or GetComponent (§2.6 allows
+  this: the values genuinely change at runtime and nothing is looked up). No-camera fallback stays
+  -30/-40/+40 (never MinValue/MaxValue: an invisible gate that never fires is worse than a rough one).
+  Bullet.cs was already correct: it re-resolves Camera.main lazily in Update and recycles with
+  CameraHelper.SpriteBoundsInCameraView, so bullets leave the view the same way enemies do.
+- PLAYER CONFINED TO THE VIEW: PlayerController.ClampToPlayArea() runs after movement each frame,
+  clamping x/y to the camera half-extents minus the ship's own bounds and forcing z=0. Chosen over
+  wall colliders because the ship is pooled and its motion is this class's responsibility (§2.7),
+  and the orthographic rectangle is the SAME notion enemies/bullets recycle against — one definition
+  of "the play area" for the whole game.
+- BIGGER MAP ⇒ MORE SPAWN ROWS: WaveGenerator emits 6 rows; EnemyWavePlayer now asks
+  CameraHelper.GetSpawnRowY(camera, sprite, row, totalRows) per spawn event. Row 0 keeps the classic
+  off-screen entry; later rows descend across the upper 45% of the view height (orthographicSize *
+  0.45), so enemies spread over six visible bands instead of stacking in one line and still travel
+  down past the player. Pure arithmetic per spawn event, nothing measured per frame (§2.6).
+- BOSS BOUNDS FOR THE NEW AREA: BossEnemy.Init measures the visible X band from the camera
+  (TryGetHorizontalBand, inset by sprite half-width + margin) so the sweep scales with any view;
+  BossTraverseMovement.asset amplitude 7 → 13 and speed 1.8 → 2.6 to actually use the wider screen.
+  Hover line stays above the midpoint: top edge = cam.position.y + orthographicSize (never a
+  viewport point at z=1 — see task-08 lesson).
+- CAMERA MOVED TO z=-30 in all three scenes and in the fallback camera. WHY: with Screen Space -
+  Camera, uGUI draws IN FRONT of its assigned camera at planeDistance — measured from the CAMERA,
+  not from the world origin. Sprites live at z=0, so a camera at z=-10 with distance 20 would have
+  parked the canvas at z=+10 and enemies drew OVER the HUD (the verifier pass caught exactly this).
+  Now: camera z=-30 + UiPlaneDistance 35 → canvas at world z=+5, in front of gameplay like an overlay.
+  ApplicationController.BindUiCamera() re-asserts planeDistance on every pass (pure assignment) and
+  assigns Camera.main once; UI.prefab carries m_PlaneDistance: 35 so the editor preview matches too.
+- HUD ROW OVERLAPS REMOVED (verifier measured the rects at 1920x1080): BossBar moved to y=-124 and
+  Text_Level to y=-116, clearing Text_Score's band (y -5..-59) by a comfortable margin. The nested
+  Canvas inside UIView_HUD is deliberately LEFT AS-IS: Unity ignores render mode on a nested canvas
+  (the ROOT canvas decides how everything under it is drawn), so the HUD subtree follows our pinned
+  camera; only m_OverrideSorting stays, which affects draw order and nothing else. Teaching point:
+  render mode is a root-canvas property; worldCamera/planeDistance are per-canvas — so pin them on
+  the ROOT and let views inherit the drawing.
+- UITesting.unity cleanup (mention only, do not silently delete): that scene still hand-authorizes a
+  root "Canvas" GameObject plus a UI.prefab instance. Its canvas had localScale 0 and collapsed
+  anchors — both repaired so it is at least sane — but §2.8 wants NO hand-placed UI: the runtime hub
+  instantiates Resources/UI.prefab itself, and EnsureSingleUiCanvas destroys any top-level UIController
+  that is not its own. Play in Main.unity (camera + EventSystem + ApplicationController + starfield
+  only) for real tests; keep UITesting as a scratch prefab viewer or delete the Canvas.
+- Play-test protocol: STOP Play → click Unity (reimport) → wait for compile → Play in Main.unity →
+  New Game → difficulty → Start. Expect: HUD spread across the top from the FIRST frame, player
+  cannot leave the view, enemies recycle as soon as they fully exit, six visible spawn bands, boss
+  sweeps nearly the full width above the midpoint. Report every red line + relevant yellow line.
