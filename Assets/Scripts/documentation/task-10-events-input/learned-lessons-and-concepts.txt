@@ -102,3 +102,18 @@ menus need it alive. Gate on gameplay state, not on existence.
   wakes with a stale Ui reference → boot guards must be session-scoped (singleton), Init(force)
   from the RuntimeInitializeOnLoad hook, and a boot sweep destroys DDOL survivors of old sessions
   (the "two UIs competing" symptom was exactly two hubs each owning one canvas).
+
+## State flags that gate events must be cleared by the event they gate (round 10 lesson)
+A common Unity deadlock: an object marks itself dead in Die(), its damage entry point refuses work while
+dead, and the ONLY code that clears the dead flag runs in response to the death event. Neither can ever
+run again. Symptom is a frozen counter ("HP stuck at 0") plus silent loss of behaviour (no respawn, no
+scoring), NOT an exception — nothing throws, so the Console stays clean and the bug looks like "the game
+just stopped caring".
+How to avoid it: make one place own the transition. Here ApplicationController owns what a death MEANS,
+so it revives the ship first (Rebirth) and then branches on lives. Rules of thumb:
+- Never use an object's own state as the debounce for an event about that state. Use a separate
+  in-progress flag, cleared at every exit path of the handler.
+- Pooled objects keep their field values between uses (play-mode domain reload is OFF here), so stale
+  IsAlive/hitPoints from a previous life are real values, not leftovers to be ignored.
+- Read the HUD as evidence: it showed 0 because OnHealthChanged was raised once on the killing blow and
+  never again — "the number stopped changing" told us the event stream stopped, not that the UI lied.

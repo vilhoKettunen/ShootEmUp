@@ -168,6 +168,12 @@ public class ApplicationController : SingletonMono<ApplicationController>
     private readonly List<BossEnemy> subscribedBosses = new List<BossEnemy>();
     private readonly List<PlayerController> playerEventSubscriptions = new List<PlayerController>();
 
+    /// <summary>True while HandlePlayerDied is mid-ritual. Unity raises the collision hook from BOTH
+    /// OnTriggerEnter2D and OnCollisionEnter2D, so one crash can report twice; this flag ignores the
+    /// duplicate WITHOUT suppressing a genuine later death (round 10: gating on IsAlive instead left the
+    /// ship permanently unkillable). Cleared at every exit of the ritual and by EndRun (§2.7 state).</summary>
+    private bool deathInFlight;
+
     /// <summary>
     /// Boot hook: Unity calls this before the first scene's Awake, in EVERY
     /// build mode and from ANY scene (§2.5). CurrentSafe finds the hub if the
@@ -919,6 +925,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         isPlaying = true;
         isPaused = false;
+        deathInFlight = false; // round 10: a fresh run starts with no death ritual in progress
         TotalScore = 0;
         scoreLifeThreshold = PointsPerExtraLife;
         Lives = StartLives;
@@ -1129,30 +1136,52 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // after EndRun — left a DEAD ship sitting in the world forever: invisible to the rules,
         // still colliding, and Collectable.OnCollision refuses to hand pickups to a dead ship.
         // The ship is now always accounted for; the run-flow branch below only runs mid-run.
-        if (Player == null || !Player.IsAlive) return; // debounce: second adapter of one crash
+        if (Player == null) return; // no ship reference at all: nothing to account for
+
+        // Debounce. FIXED 2026-12-07 round 10: this used to be `if (!Player.IsAlive) return;`, which
+        // SKIPPED exactly the death that left a stale dead ship behind — see the round-10 note below.
+        // The flag measures "am I already inside a death ritual?" instead of "is the ship flagged dead",
+        // so Unity's duplicate collision adapter for ONE crash is ignored while a genuine second death
+        // (after a respawn) still runs.
+        if (deathInFlight) return;
+        deathInFlight = true;
 
         // FIXED 2026-12-07 round 9 ("HP is 0 but I am not respawning and cannot pick up anything"):
         // the ship's OnPlayerDied event was subscribed ONLY through SubscribePlayerEvents, which the
         // pooled Get path never triggers — ObjectPool.Get calls Init(), not OnSpawned — so the boot
-        // instance (subscribed at spawn) was the only ship that could ever report a death. The first
-        // respawn therefore produced a zombie: Rebirth() restored HP and IsAlive, but nothing listened
-        // for its next death, so the run stopped reacting to HP 0 entirely while the ship sat in play
-        // unable to collect pickups (Collectable hands things only to a LIVE ship, and this ship was
-        // alive-but-ignored). Subscribing here closes that hole; it is idempotent via the list guard.
+        // instance (subscribed at spawn) was the only ship that could ever report a death. Subscribing
+        // here closes that hole; it is idempotent via the list guard.
         SubscribePlayerEvents();
+
+        // FIXED 2026-12-07 round 10 — THE REAL CULPRIT ("still at 0 HP and not respawning"). The HUD
+        // shows "HP: 0" because it is written straight from OnHealthChanged, but the DEATH path behind
+        // it was gated by a state flag this class never cleared. PlayerController.TakeDamage starts with
+        // `if (!IsAlive) return;` and Die() sets IsAlive = false — so once the ship had died ONCE, every
+        // later hit subtracted nothing (HP stayed pinned at 0), TakeDamage never reached Die(),
+        // OnPlayerDied never fired, and lives/respawn/game-over were never reached. What revived that
+        // ship was NOT Rebirth(): it restores HP + IsAlive but is only ever called on the respawn path,
+        // which is precisely the code that had stopped running — a closed loop. The stale dead instance
+        // also explains "cannot pick up anything": Collectable.OnCollision hands pickups only to a ship
+        // whose IsAlive is true (§2.3 type + state routing), so this one was dead-but-still-colliding.
+        //
+        // A death event must leave the object in a CONSISTENT state before anything else reads it:
+        // revive first (Rebirth restores IsAlive + HP and resets weapon/level per spec), then decide what
+        // this death MEANS (§2.7). Without this line the run could never die twice.
+        if (!Player.IsAlive) Player.Rebirth();
 
         ShowEffect(explosionColorID, Player.transform.position);
         AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 1f, 0.5f);
 
         InputController.Current?.SetGameplayInput(false); GateUiInputModule();
 
-        if (!isPlaying) return; // no run to continue: the ship is dead and that is fine
+        if (!isPlaying) { deathInFlight = false; return; } // no run to continue: the ship is dead and that is fine
 
         if (Lives > 1)
         {
             Lives--;
             UiViewHud.Instance?.UpdateLives(Lives);
             StartCoroutine(RespawnAfterDelay());
+            deathInFlight = false; // the respawn path re-arms input; a later death must be handled again
         }
         else
         {
@@ -1168,6 +1197,10 @@ public class ApplicationController : SingletonMono<ApplicationController>
         UnsubscribePlayerEvents();
         ObjectPool.Return(Player);
         Player = null; // no live ship: every later Player dereference is guarded
+
+        // Round 10: the run is over and the ship left play, so this death ritual is finished — release
+        // the flag. EndRun/ReturnToMenu also clear it, because a fresh run must be able to die again.
+        deathInFlight = false;
 
         // Wave pacing needs the death event even when the run ends here, so notify directly:
         // HandleEnemyDied's own NotifyObjectLeft can bail on its debounce, and a missed beat would
@@ -1338,6 +1371,7 @@ public class ApplicationController : SingletonMono<ApplicationController>
         // reference and the next StartNewGame gets a fresh instance from Get.
         UnsubscribePlayerEvents();
         Player = null;
+        deathInFlight = false; // a new run must be able to die again (§2.7 one cleanup path)
     }
 
     // ------------------------------------------------------------------

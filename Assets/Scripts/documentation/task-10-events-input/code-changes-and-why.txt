@@ -86,3 +86,23 @@ Symptom: "HP is 0 but I am not respawning and cannot pick up anything at 0 HP."
   created. A pool creates instances in ONE place (Get), so the subscription has to live on that path;
   attaching it only at the first spawn silently works once and then breaks — which is why this bug
   survived several play-tests: the FIRST death always worked, every death after it did not.
+
+## Update 2026-12-07 round 10 — the ship could only ever die ONCE (the real cause of "HP 0, no respawn")
+Round 9's subscription fix was necessary but NOT sufficient. The actual deadlock:
+- PlayerController.TakeDamage begins with if (!IsAlive) return; and Die() sets IsAlive = false.
+- So after the ship died once, every later hit subtracted NOTHING: HP stayed pinned at 0 (the HUD reads
+  OnHealthChanged, so it honestly showed "HP: 0"), TakeDamage never reached Die(), OnPlayerDied never
+  fired again, and lives/respawn/game-over were never reached. The ship sat in play dead-but-colliding,
+  which is also why pickups passed through: Collectable.OnCollision only hands to a ship with IsAlive.
+- Nothing revived it: Rebirth() restores IsAlive + HP but is called ONLY from the respawn path — exactly
+  the code that had stopped running. A closed loop: dead state blocks the death event, and the death
+  event is the only thing that clears the dead state.
+- Fix in HandlePlayerDied: revive BEFORE interpreting the death (if (!Player.IsAlive) Player.Rebirth();)
+  so the listener always works on a consistent object, then decide what it means (life lost → respawn, or
+  game over). Rebirth also resets weapon + level per spec.
+- The debounce changed shape too. It used to be if (!Player.IsAlive) return; — that SKIPPED precisely
+  the death that produced the stale dead ship. A debounce must measure "am I already handling this event?"
+  (the new deathInFlight flag), never "is the object in the state my handler is about to fix". Unity
+  raises the collision hook from both adapters, so one crash still reports twice and the flag absorbs it;
+  a genuine later death after a respawn now runs normally. The flag is cleared at every ritual exit plus
+  StartNewGame and EndRun (§2.7: game state lives here, one cleanup path).

@@ -810,3 +810,18 @@ the run logic. The first death always worked, every death after it silently did 
 pooling trap where instance setup lives on the wrong path.
 Play-test specifically for this: die ONCE (respawn should appear after ~1s with full HP and weapon
 reset), then die AGAIN a few times. Expect Lives 3 -> 2 -> 1 -> 0, then Game Over with the ship gone.
+
+-------------------------------------------------------------------------------
+ROUND 10 — why the ship could only die ONCE (this is the "HP 0, no respawn" bug)
+-------------------------------------------------------------------------------
+No Inspector work; code only, in ApplicationController.HandlePlayerDied + one new private flag.
+The chain was: Die() sets IsAlive=false → TakeDamage starts with if (!IsAlive) return; → so after the
+FIRST death every later hit did nothing, HP stayed 0, OnPlayerDied never fired again, and lives/respawn
+never advanced. Rebirth() (which clears IsAlive) was only ever called from the respawn path — the very
+path that had stopped running. Dead state blocked the death event; the death event was the only thing
+that cleared the dead state. Nothing threw an exception, which is why the Console looked fine.
+Now: revive first (if (!Player.IsAlive) Player.Rebirth();), then decide what the death means. Debounce
+is a dedicated deathInFlight flag (cleared at every exit + StartNewGame + EndRun) instead of IsAlive.
+TEST THIS EXACTLY: die, wait ~1s for the respawn, then die AGAIN twice more. Expect Lives 3→2→1→0 and
+Game Over after the third death. If Lives never decrements, report it with a Console screenshot — that
+would mean TakeDamage is not being reached at all, which is a different (collision) problem.
