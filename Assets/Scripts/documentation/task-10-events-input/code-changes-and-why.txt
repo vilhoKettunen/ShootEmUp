@@ -106,3 +106,39 @@ Round 9's subscription fix was necessary but NOT sufficient. The actual deadlock
   raises the collision hook from both adapters, so one crash still reports twice and the flag absorbs it;
   a genuine later death after a respawn now runs normally. The flag is cleared at every ritual exit plus
   StartNewGame and EndRun (§2.7: game state lives here, one cleanup path).
+
+## Update 2026-12-07 round 11 — one live ship is an OWNED invariant (duplicate ships after death)
+Symptom: "the death now creates a new copy of the player without deleting the old one, and each copy seems
+to have its own lives and HP" (screenshot: three ships, HUD HP 50). Round 10 revived the dying ship IN PLACE
+so the death chain could run again — but nothing removed it from the world, so RespawnAfterDelay took a
+SECOND instance from the pool while the first was still active.
+
+Why "each copy has its own HP" is exactly right and "its own lives" only looks that way:
+- hitPoints / currentWeapon / currentLevel are per-instance fields of PlayerController (§2.2 one script per
+  object), so two ships genuinely have two HP values and the HUD shows whichever instance raised an event last.
+- Lives / Bombs / TotalScore exist ONLY in ApplicationController (game state, §2.7). No ship stores lives.
+
+The pool cannot enforce "one ship": ObjectPool.Get dequeues whatever it has and INSTANTIATES a new instance
+when the queue is empty (Logic/ObjectPool.cs Get), so nothing below the hub can promise a single ship. The
+hub owns that promise now, enforced at every place a ship appears:
+1. HandlePlayerDied(sender): retires the reporting ship BEFORE anything else — UnsubscribePlayerEvents(ship)
+   then ObjectPool.Return(ship), Player = null — and only then decides what the death means. Explosion uses
+   a position captured before retirement (Return deactivates the GameObject).
+2. The event now carries identity: event Action<object> OnPlayerDied invoked as Invoke(this). A pooled type
+   has several instances, so "who died" must travel with the event; identity by reference, never tags (§2.3).
+3. SpawnPlayerFromPoolAtBottomCenter retires the tracked ship AND sweeps any ACTIVE ship it is not tracking
+   (FindLiveShip scans ObjectPool.EnumerateActive for a PlayerController that is not Player) before Get — on
+   BOTH spawn paths. StartNewGame's earlier ReturnAll only sees activeSelf instances, so hand-retired or
+   abandoned ships are invisible to it; the sweep is the single enforcement point (§2.7). It runs on a rare
+   event, never per frame (§2.6).
+4. RespawnAfterDelay refuses to spawn while a ship is live (LogWarning) — defence in depth at the spawn site.
+5. ObjectPool.Return now refuses to enqueue an instance that is already inactive, with a warning. An
+   already-queued object enqueued twice would hand the SAME GameObject out twice later — one more way two
+   "players" could appear. Inactive is the pool's own signal for "queued", so no extra bookkeeping (§2.4).
+6. PlayerController.Update() returns unless IsActive && IsAlive: a ship that is not in play cannot move,
+   publish CurrentPosition (which enemies and the boss aim at), or fire. Previously it did all three while
+   merely activeSelf, so an abandoned instance flew and was targeted.
+7. Grace-window coroutine is now single-owner: one Coroutine handle, StopCoroutine before restarting, and it
+   captures the ship alongside the cached SpriteRenderer and writes only while that instance is still Player.
+   Bomb presses used to stack windows; an old window could clear a newer flag and re-enable a recycled
+   instance's sprite.

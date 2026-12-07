@@ -130,6 +130,17 @@ public class ObjectPool
             return false;
         }
 
+        // FIXED 2026-12-07 round 11: an instance that is already inactive is already back in its queue —
+        // enqueueing it a second time would hand the SAME GameObject out twice later, which is how two
+        // "players" can appear with independent HP. Inactive is the pool's own signal for "queued", so no
+        // extra bookkeeping is needed (§2.4 plain C# state, §2.7 the pool owns its queues).
+        if (!obj.gameObject.activeSelf)
+        {
+            Debug.LogWarning("[ObjectPool] '" + obj.name +
+                "' was returned while already inactive — it is already queued, not enqueued again.");
+            return false;
+        }
+
         obj.ResetObject();
         obj.gameObject.SetActive(false);
         pools[prefab].Enqueue(obj);

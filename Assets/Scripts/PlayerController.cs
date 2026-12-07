@@ -82,8 +82,9 @@ public class PlayerController : SpaceObject, IDamageable
     /// <summary>Raised whenever player HP changes: (current, max). Drives the HUD health readout.</summary>
     public event Action<int, int> OnHealthChanged;
 
-    /// <summary>Raised once when HP reaches 0. ApplicationController handles lives/respawn (§2.7).</summary>
-    public event Action OnPlayerDied;
+    /// <summary>Raised once when HP reaches 0 with the ship that died as `sender`, so a pooled owner can
+    /// tell which instance reported it (§2.3 identity by type/reference, never by tags).</summary>
+    public event Action<object> OnPlayerDied;
 
     #endregion
 
@@ -159,6 +160,13 @@ public class PlayerController : SpaceObject, IDamageable
     /// </summary>
     private void Update()
     {
+        // FIXED 2026-12-07 round 11: only a ship that is actually IN PLAY may move, publish its position,
+        // or fire. The pool keeps several instances alive (deactivated ones wait in their queue), and an
+        // instance whose state was left inconsistent would otherwise drift across the screen and become the
+        // aim target enemies read from CurrentPosition — visible as extra ships with their own behaviour.
+        // IsActive/IsAlive are the shared SpaceObject play gates (§2.7 one rule for every object).
+        if (!IsActive || !IsAlive) return;
+
         Vector3 movement = new Vector3(moveInput.x, moveInput.y, 0f);
         transform.position += movement * moveSpeed * Time.deltaTime;
         ClampToPlayArea(); // the ship never leaves the visible play area (see below)
@@ -382,15 +390,16 @@ public class PlayerController : SpaceObject, IDamageable
     public bool IsInvulnerable { get; set; }
 
     /// <summary>
-    /// The player's death ritual: mark dead + raise OnPlayerDied once.
-    /// ApplicationController decides what a death MEANS (life lost, respawn or
-    /// game over) and calls Rebirth() when a life remains.
+    /// The player's death ritual: mark dead + raise OnPlayerDied once, with THIS instance as sender.
+    /// ApplicationController decides what a death MEANS (life lost, respawn or game over) and owns the
+    /// retirement of the ship (§2.7); passing `this` is what lets it retire the RIGHT instance when the
+    /// ship is pooled and several copies exist.
     /// </summary>
     public override void Die()
     {
         base.Die(); // sets IsAlive = false + logs
         Debug.Log("[Player] Player has died.");
-        OnPlayerDied?.Invoke();
+        OnPlayerDied?.Invoke(this);
     }
 
     /// <summary>

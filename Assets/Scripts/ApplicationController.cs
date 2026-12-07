@@ -1033,7 +1033,8 @@ public class ApplicationController : SingletonMono<ApplicationController>
         if (Player != null)
         {
             Player.IsInvulnerable = true;
-            StartCoroutine(ClearPlayerInvulnerabilityAfter(RespawnInvulnerability));
+            if (invulnerabilityRoutine != null) StopCoroutine(invulnerabilityRoutine); // one window at a time
+            invulnerabilityRoutine = StartCoroutine(ClearPlayerInvulnerabilityAfter(RespawnInvulnerability, Player));
         }
 
         foreach (SpaceObject obj in ObjectPool.EnumerateActive())
@@ -1127,49 +1128,87 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// Death ritual: explosion + SFX, then lives check BEFORE decrement (the
     /// teacher's off-by-one fix): remaining lives → respawn after a delay; no
     /// lives left → game over. Weapon reset happens inside Player.Rebirth().
+    /// The ship is POOLED (§2.5), so several instances exist and the hub subscribes to each one
+    /// it puts in play: `sender` names the instance that actually reported this death, which is how
+    /// the ritual tells "my live ship died" apart from "some other pooled ship died".
     /// </summary>
-    private void HandlePlayerDied()
+    private void HandlePlayerDied(object sender)
     {
+        PlayerController thisShip = sender as PlayerController;
+        if (thisShip == null) return; // not a ship report: nothing belongs to the hub
+
         // FIXED 2026-12-07 round 8 ("after HP goes to 0 nothing happens, I just can't pick up
         // upgrades anymore"): this used to bail out on !isPlaying. A death landing while the hub
         // was momentarily not playing — or a leftover subscription from a recycled ship firing
         // after EndRun — left a DEAD ship sitting in the world forever: invisible to the rules,
         // still colliding, and Collectable.OnCollision refuses to hand pickups to a dead ship.
         // The ship is now always accounted for; the run-flow branch below only runs mid-run.
-        if (Player == null) return; // no ship reference at all: nothing to account for
+        if (Player == null)
+        {
+            // No tracked ship, yet one reported a death: retire JUST the reporter so it cannot sit in play.
+            // Unsubscribe by instance, not wholesale — during menu state other pooled ships may still be
+            // subscribed legitimately (§2.7 symmetry: unsubscribe exactly what this event belongs to).
+            UnsubscribePlayerEvents(thisShip);
+            ObjectPool.Return(thisShip);
+            return;
+        }
 
         // Debounce. FIXED 2026-12-07 round 10: this used to be `if (!Player.IsAlive) return;`, which
         // SKIPPED exactly the death that left a stale dead ship behind — see the round-10 note below.
         // The flag measures "am I already inside a death ritual?" instead of "is the ship flagged dead",
         // so Unity's duplicate collision adapter for ONE crash is ignored while a genuine second death
         // (after a respawn) still runs.
-        if (deathInFlight) return;
+        //
+        // FIXED 2026-12-07 round 11 (verifier D4): the debounce must not leave the reporting ship in the
+        // world. PlayerController.Die() deliberately does not retire itself — retirement is the hub's job
+        // (§2.7) — so a death that arrives while this ritual is busy, or from an instance the hub no longer
+        // tracks, would otherwise stay ACTIVE: flying, aimed at by enemies (PlayerController.CurrentPosition
+        // is last-enable-wins) and painting the HUD with its own HP. That is exactly "each copy seems to
+        // have its own lives and HP". Account for the reporting ship, then bail out of the ritual.
+        if (deathInFlight || Player != thisShip)
+        {
+            // Duplicate or foreign report: retire the reporting ship only, never the tracked one.
+            UnsubscribePlayerEvents(thisShip);
+            ObjectPool.Return(thisShip);
+            return;
+        }
+
         deathInFlight = true;
+
+        // Capture BEFORE the ship is retired: Return() deactivates it, and the explosion must still be
+        // drawn where the crash happened.
+        Vector3 position = Player.transform.position;
 
         // FIXED 2026-12-07 round 9 ("HP is 0 but I am not respawning and cannot pick up anything"):
         // the ship's OnPlayerDied event was subscribed ONLY through SubscribePlayerEvents, which the
         // pooled Get path never triggers — ObjectPool.Get calls Init(), not OnSpawned — so the boot
         // instance (subscribed at spawn) was the only ship that could ever report a death. Subscribing
-        // here closes that hole; it is idempotent via the list guard.
+        // here closes that hole; it is idempotent via the list guard, and Unsubscribe below clears it
+        // again, so the next ship starts from an empty subscription list.
         SubscribePlayerEvents();
 
-        // FIXED 2026-12-07 round 10 — THE REAL CULPRIT ("still at 0 HP and not respawning"). The HUD
-        // shows "HP: 0" because it is written straight from OnHealthChanged, but the DEATH path behind
-        // it was gated by a state flag this class never cleared. PlayerController.TakeDamage starts with
-        // `if (!IsAlive) return;` and Die() sets IsAlive = false — so once the ship had died ONCE, every
-        // later hit subtracted nothing (HP stayed pinned at 0), TakeDamage never reached Die(),
-        // OnPlayerDied never fired, and lives/respawn/game-over were never reached. What revived that
-        // ship was NOT Rebirth(): it restores HP + IsAlive but is only ever called on the respawn path,
-        // which is precisely the code that had stopped running — a closed loop. The stale dead instance
-        // also explains "cannot pick up anything": Collectable.OnCollision hands pickups only to a ship
-        // whose IsAlive is true (§2.3 type + state routing), so this one was dead-but-still-colliding.
+        // FIXED 2026-12-07 round 10 — why the ship could only ever die ONCE. PlayerController.TakeDamage
+        // starts with `if (!IsAlive) return;` and Die() sets IsAlive = false, so after the first death every
+        // later hit subtracted nothing (HP pinned at 0), Die() was never reached again, and OnPlayerDied
+        // never fired. The old debounce here tested `!Player.IsAlive` and returned — skipping exactly the
+        // death that left a stale dead ship behind. Round 10 revived the ship in place; round 11 replaced
+        // that with retirement below, which clears the same state through the pool's Init() instead.
         //
-        // A death event must leave the object in a CONSISTENT state before anything else reads it:
-        // revive first (Rebirth restores IsAlive + HP and resets weapon/level per spec), then decide what
-        // this death MEANS (§2.7). Without this line the run could never die twice.
-        if (!Player.IsAlive) Player.Rebirth();
+        // FIXED 2026-12-07 round 11 ("the death now creates a new copy of the player without deleting the
+        // old one, and each copy seems to have its own lives and HP"). Reviving in place left the dying ship
+        // ACTIVE, so RespawnAfterDelay took a SECOND instance from the pool: two ships, each with its own
+        // hitPoints — HP/weapon looked per-copy because they genuinely are per-instance fields. Lives is not
+        // a ship property at all: it is game state owned by THIS hub (§2.7), and the HUD read whichever
+        // instance raised an event last. The pool cannot protect against this either: Get() hands out what
+        // it has and instantiates when the queue is empty, so "exactly one live ship" is the hub's promise.
+        // Retire the dying ship FIRST (unsubscribe → Return), then respawn a fresh one. Return deactivates
+        // and re-queues it, and Init() re-arms IsAlive/IsActive on the next Get — no stale dead state and
+        // no duplicate can survive (§2.5 pooled objects are recycled, never destroyed).
+        UnsubscribePlayerEvents();
+        ObjectPool.Return(Player);
+        Player = null; // exactly one ship reference: it is gone now, and every later use is guarded
 
-        ShowEffect(explosionColorID, Player.transform.position);
+        ShowEffect(explosionColorID, position);
         AudioController.Instance.PlaySoundEffect("Laser_Shoot_1", 1f, 0.5f);
 
         InputController.Current?.SetGameplayInput(false); GateUiInputModule();
@@ -1185,29 +1224,19 @@ public class ApplicationController : SingletonMono<ApplicationController>
         }
         else
         {
+            // No lives left: the run ends. The ship was already retired above (one retirement per
+            // death, before this branch), so nothing here touches it — a second Return would be a
+            // double-recycle of an instance that is already queued (§2.7 one owner per fact).
             Lives = 0;
             UiViewHud.Instance?.UpdateLives(0);
+            deathInFlight = false; // ritual finished; EndRun/ReturnToMenu clear it too for a fresh run
 
-        // FIXED 2026-12-07 round 8 ("after HP goes to 0 nothing happens to the player"): the dead
-        // ship stayed ACTIVE in the world while Game Over showed. SpaceObject's collision guards
-        // skip dead objects, so it blocked nothing — but Collectable.OnCollision also refuses a
-        // dead ship, so pickups passed straight through: exactly "I can't pick up upgrades anymore".
-        // A last life means the run is over, so the ship leaves play NOW. Unsubscribe FIRST: Return
-        // raises OnObjectReturned and ResetObject may raise events this class listens to (§2.7).
-        UnsubscribePlayerEvents();
-        ObjectPool.Return(Player);
-        Player = null; // no live ship: every later Player dereference is guarded
+            // Wave pacing needs the death event even when the run ends here, so notify directly:
+            // HandleEnemyDied's own NotifyObjectLeft can bail on its debounce, and a missed beat would
+            // hang the boss-fight wait (§2.7 one choke point per fact).
+            wavePlayer?.NotifyObjectLeft();
 
-        // Round 10: the run is over and the ship left play, so this death ritual is finished — release
-        // the flag. EndRun/ReturnToMenu also clear it, because a fresh run must be able to die again.
-        deathInFlight = false;
-
-        // Wave pacing needs the death event even when the run ends here, so notify directly:
-        // HandleEnemyDied's own NotifyObjectLeft can bail on its debounce, and a missed beat would
-        // hang the boss-fight wait (§2.7 one choke point per fact).
-        wavePlayer?.NotifyObjectLeft();
-
-        GameOver();
+            GameOver();
         }
     }
 
@@ -1238,6 +1267,18 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         if (!isPlaying) yield break; // menu/quit/game-over during the delay
 
+        // FIXED 2026-12-07 round 11: never spawn a ship while one is already live. HandlePlayerDied
+        // retires the dying ship before starting this coroutine, so normally Player is null here — but a
+        // second queued respawn (or a death that arrived outside the run) must not add another instance.
+        // "Exactly one live ship" is a hub invariant (§2.7), enforced at the spawn point too rather than
+        // trusted from the caller.
+        if (Player != null)
+        {
+            Debug.LogWarning("[ApplicationController] Respawn skipped — a ship is already live (" + Player.name +
+                "). One live ship is owned by this controller (§2.7).");
+            yield break;
+        }
+
         SpawnPlayerFromPoolAtBottomCenter(fromRespawn: true);
         InputController.Current?.SetGameplayInput(!isPaused); GateUiInputModule();
     }
@@ -1255,6 +1296,33 @@ public class ApplicationController : SingletonMono<ApplicationController>
         {
             Debug.LogWarning("[ApplicationController] Player spawn skipped: PlayersShip or MainTag camera missing.");
             return;
+        }
+
+        // FIXED 2026-12-07 round 11 — the duplicate-ship guard, at the ONE place ships are created.
+        // A pool happily hands out a second instance whenever its queue is empty, so nothing below the
+        // hub prevents two live ships; the hub owns that promise (§2.7). Retire whatever ship is live
+        // BEFORE taking a new one: unsubscribe first (Return raises OnObjectReturned and ResetObject may
+        // raise events this class listens to), then Return, then clear the reference. This also makes a
+        // stale dead ship impossible — Get's Init() re-arms IsAlive/IsActive on whatever it dequeues.
+        if (Player != null)
+        {
+            UnsubscribePlayerEvents();
+            ObjectPool.Return(Player);
+            Player = null;
+        }
+
+        // Round 11 (verifier D1): sweep on BOTH spawn paths, not just the respawn one. StartNewGame's own
+        // ReturnAll() runs earlier and only sees instances that are ACTIVE, so a ship retired by hand — or
+        // one abandoned mid-death, or a survivor of a previous Play session (domain reload is off) — is
+        // invisible to it and would keep flying alongside the new ship. "Exactly one live ship" is one rule
+        // with one enforcement point (§2.7); the type check replaces tags (§2.3) and this lookup happens on
+        // a rare event, never per frame (§2.6).
+        PlayerController orphan = FindLiveShip();
+        if (orphan != null)
+        {
+            Debug.LogWarning("[ApplicationController] Spawn found a live ship outside the hub (" +
+                orphan.name + ") — retiring it so only one ship is in play (§2.7).");
+            ObjectPool.Return(orphan);
         }
 
         PlayerController spawned = ObjectPool.Get<PlayerController>(playerPrefab);
@@ -1295,19 +1363,31 @@ public class ApplicationController : SingletonMono<ApplicationController>
         if (fromRespawn)
         {
             Player.IsInvulnerable = true;
-            StartCoroutine(ClearPlayerInvulnerabilityAfter(RespawnInvulnerability));
+
+            // FIXED 2026-12-07 round 11 (verifier D6/D7): keep ONE blink coroutine. Bomb presses also open
+            // a grace window, and stacking coroutines let an earlier one clear the flag while a later
+            // window is still owed — plus each coroutine cached a SpriteRenderer, so a ship that had already
+            // been recycled could get its sprite re-enabled by a coroutine belonging to someone else. The
+            // handle makes "the current grace window" a single owner (§2.7).
+            if (invulnerabilityRoutine != null) StopCoroutine(invulnerabilityRoutine);
+            invulnerabilityRoutine = StartCoroutine(ClearPlayerInvulnerabilityAfter(RespawnInvulnerability, Player));
         }
 
         PushHudState();
     }
 
+    /// <summary>The live grace-window coroutine, or null. One at a time (see the round-11 note above).</summary>
+    private Coroutine invulnerabilityRoutine;
+
     /// <summary>Counts the grace window down on UNSCALED time (works while paused).
     /// Also blinks the ship during the window — visual feedback for "you cannot
     /// be hurt right now" (spec: blinking respawn); sprite toggling is visual
-    /// only, not audio/UI/state, so it stays inside the player's own concern.</summary>
-    private System.Collections.IEnumerator ClearPlayerInvulnerabilityAfter(float seconds)
+    /// only, not audio/UI/state, so it stays inside the player's own concern.
+    /// `ship` is captured with the renderer: writes happen ONLY while that exact instance is still the
+    /// live ship, so a recycled copy can never be painted by an obsolete window (§2.7 ownership).</summary>
+    private System.Collections.IEnumerator ClearPlayerInvulnerabilityAfter(float seconds, PlayerController ship)
     {
-        SpriteRenderer shipSprite = CameraHelper.FindSprite(Player != null ? Player.gameObject : null);
+        SpriteRenderer shipSprite = CameraHelper.FindSprite(ship != null ? ship.gameObject : null);
 
         // Cached once here (§2.6): a per-frame GetComponent would be the classic
         // reference-fetch smell; WaitForSecondsRealtime yields do not re-fetch.
@@ -1320,13 +1400,18 @@ public class ApplicationController : SingletonMono<ApplicationController>
             yield return new UnityEngine.WaitForSecondsRealtime(BlinkInterval);
             elapsed += BlinkInterval;
 
-            if (Player == null) yield break; // ship died again mid-blink
+            if (ship == null || Player != ship) yield break; // this window is obsolete: another ship owns play
             visible = !visible;
-            if (shipSprite != null && Player.IsInvulnerable) shipSprite.enabled = visible;
+            if (shipSprite != null && ship.IsInvulnerable) shipSprite.enabled = visible;
         }
 
-        if (Player != null) Player.IsInvulnerable = false;
-        if (shipSprite != null) shipSprite.enabled = true;
+        if (ship != null && Player == ship)
+        {
+            ship.IsInvulnerable = false;
+            if (shipSprite != null) shipSprite.enabled = true;
+        }
+
+        invulnerabilityRoutine = null; // this window is done; the next one may start fresh
     }
 
     /// <summary>Game over: waves off, view shows final score + lap reached.</summary>
@@ -1545,6 +1630,21 @@ public class ApplicationController : SingletonMono<ApplicationController>
     // Player event subscription helpers (boot instance vs pooled respawns)
     // ------------------------------------------------------------------
 
+    /// <summary>Find an ACTIVE ship that this hub is not tracking. Runs only on the spawn paths, never
+    /// per frame (§2.6 — a lazy lookup on a rare event). The type check replaces tags (§2.3); the pool's
+    /// active snapshot is the authoritative "who is in play" list (§2.7).</summary>
+    private PlayerController FindLiveShip()
+    {
+        if (ObjectPool == null) return null;
+
+        List<SpaceObject> active = ObjectPool.EnumerateActive();
+        for (int i = 0; i < active.Count; i++)
+        {
+            if (active[i] is PlayerController ship && ship != Player) return ship;
+        }
+        return null;
+    }
+
     /// <summary>Subscribe the CURRENT live ship instance (§2.7 symmetry).</summary>
     private void SubscribePlayerEvents()
     {
@@ -1557,6 +1657,21 @@ public class ApplicationController : SingletonMono<ApplicationController>
         Player.OnExtraLifeCollected += HandleExtraLifeCollected;
         Player.OnBombCollected += HandleBombCollected;
         playerEventSubscriptions.Add(Player);
+    }
+
+    /// <summary>Unsubscribe ONE ship instance (identity by reference, never by tags §2.3). Used when a
+    /// single pooled ship retires while others may still be legitimately subscribed.</summary>
+    private void UnsubscribePlayerEvents(PlayerController ship)
+    {
+        if (ship == null || !playerEventSubscriptions.Contains(ship)) return;
+
+        ship.OnShotFired -= HandleShotFired;
+        ship.OnWeaponChanged -= HandleWeaponChanged;
+        ship.OnHealthChanged -= HandleHealthChanged;
+        ship.OnPlayerDied -= HandlePlayerDied;
+        ship.OnExtraLifeCollected -= HandleExtraLifeCollected;
+        ship.OnBombCollected -= HandleBombCollected;
+        playerEventSubscriptions.Remove(ship);
     }
 
     /// <summary>Unsubscribe every ship instance we ever subscribed.</summary>

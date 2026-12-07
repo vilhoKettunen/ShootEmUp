@@ -117,3 +117,23 @@ so it revives the ship first (Rebirth) and then branches on lives. Rules of thum
   IsAlive/hitPoints from a previous life are real values, not leftovers to be ignored.
 - Read the HUD as evidence: it showed 0 because OnHealthChanged was raised once on the killing blow and
   never again — "the number stopped changing" told us the event stream stopped, not that the UI lied.
+
+## Pooling changes IDENTITY: an event must say WHICH instance it is about (round 11 lesson)
+Without pooling you can assume "the player" is one object and a parameterless event is enough. With pooling
+there are N instances of the same prefab and the pool hands out whichever it has — so OnPlayerDied as
+Action cannot answer "which ship died?", and an owner that guesses ends up keeping the old instance in the
+world while spawning a new one. The fix is the standard .NET event shape: event Action<object> invoked with
+Invoke(this), and the handler does sender as PlayerController. Identity travels by reference; no tags (§2.3).
+
+Three related rules that came out of this bug:
+- OWN THE INVARIANT, ENFORCE IT AT THE CREATION POINT. "Exactly one live ship" cannot be enforced by the pool
+  (Get instantiates on an empty queue) nor by ReturnAll (it only sees activeSelf). Put the check where the
+  object is created and let every path pass through it.
+- A state gate must not make an object invisible to its own cleanup. PlayerController.Die() does not retire
+  itself — retirement belongs to ApplicationController (§2.7) — so every death report has to end with a
+  Return, including reports the debounce swallows. Otherwise the leftover instance keeps colliding, moving,
+  and feeding the HUD.
+- Distinguish per-instance state from game state. HP/weapon/level live on the ship; lives/bombs/score live in
+  the hub. When two ships exist, the HUD mixes per-instance events while lives stay single — which reads as
+  "each copy has its own lives" even though nothing stores lives per copy. Reading the symptom this narrow
+  way points straight at the duplicate instead of at the UI.

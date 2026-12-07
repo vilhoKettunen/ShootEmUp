@@ -825,3 +825,28 @@ is a dedicated deathInFlight flag (cleared at every exit + StartNewGame + EndRun
 TEST THIS EXACTLY: die, wait ~1s for the respawn, then die AGAIN twice more. Expect Lives 3→2→1→0 and
 Game Over after the third death. If Lives never decrements, report it with a Console screenshot — that
 would mean TakeDamage is not being reached at all, which is a different (collision) problem.
+
+-------------------------------------------------------------------------------
+ROUND 11 — duplicate ships after death (no Inspector work; code only)
+-------------------------------------------------------------------------------
+Cause: round 10 revived the dying ship in place but never removed it from play, so the respawn took a SECOND
+pooled instance. Two ships => two hitPoints values, and the HUD shows whichever instance reported last. Lives
+are NOT per ship (they live in ApplicationController), which is why "lives" looked inconsistent instead.
+Changes: the death event now carries the dying instance (Action<object> + Invoke(this)); HandlePlayerDied
+retires that ship (unsubscribe by instance, ObjectPool.Return) before deciding anything; every spawn sweeps
+for an ACTIVE ship it is not tracking and retires it; ObjectPool.Return refuses to enqueue an already-inactive
+instance; PlayerController.Update does nothing unless IsActive && IsAlive; the respawn blink now has a single
+coroutine owner.
+
+WHAT TO DO IN THE EDITOR (still no scene work):
+1. Stop Play, click into Unity so it reimports + compiles, wait for the spinner to end.
+2. Open Main.unity, Play, menu "New Game", pick a difficulty, "Start".
+3. Fly into enemies until HP hits 0. Expect: explosion, ship DISAPPEARS (no ghost), ~1s later ONE ship respawns
+   at bottom-centre with full HP and the starting weapon, Lives drops 3 -> 2.
+4. Die twice more: 2 -> 1 -> 0 then Game Over, and no ship visible behind the Game Over view.
+5. Watch the Console for these NEW warnings — they mean a leftover instance was found and cleaned up, which is
+   expected at least once after earlier Play sessions because domain reload is off:
+     "[ObjectPool] 'PlayersShip(Clone)' was returned while already inactive — it is already queued, not enqueued again."
+     "[ApplicationController] Spawn found a live ship outside the hub (...) — retiring it so only one ship is in play (§2.7)."
+   If you see the second one EVERY respawn, tell me: that would mean deaths are being reported by an instance
+   the hub does not track, i.e. subscriptions from an older session are still alive.
