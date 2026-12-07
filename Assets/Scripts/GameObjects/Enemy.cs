@@ -49,9 +49,31 @@ public class Enemy : SpaceObject, IDamageable
     /// <summary>Scene camera, cached once in Awake (§2.6). Used by the despawn rule.</summary>
     private Camera mainCamera;
 
+    /// <summary>Sprite renderer for bounds + on-screen checks — cached once in Awake (§2.6).</summary>
+    private SpriteRenderer spriteRenderer;
+
     /// <summary>World-space Y below which this enemy is recycled to the pool — computed
     /// once per pool Get from the camera + sprite bounds, never per frame (§2.6).</summary>
     private float despawnY;
+
+    /// <summary>Side-edge exit lines (X) for enemies whose patterns travel sideways
+    /// (zigzag diagonals); also computed once per spawn (§2.6).</summary>
+    private float exitMinX;
+    private float exitMaxX;
+
+    /// <summary>Seconds an enemy may sit visibly on screen without ever reaching an
+    /// exit edge before it is force-recycled (0 = never). Serialized because the
+    /// Dropper's Target hover genuinely loops inside the view — without this its
+    /// wave would block pacing forever (§memory hygiene).</summary>
+    [SerializeField] private float stuckRecycleSeconds = 14f;
+
+    /// <summary>Counts visible-on-screen time for the stuck guard; reset on Init.</summary>
+    private float stuckTimer;
+
+    /// <summary>True while this enemy's CENTER is inside the camera view — updated
+    /// ONCE per frame here (the shared Update), so wave pacing can wait for enemies
+    /// that have actually LEFT the screen without scanning the world per frame (§2.6).</summary>
+    public bool IsOnScreen { get; private set; } = true;
 
     /// <summary>
     /// Initialize health from the serialized startHealth on object creation.
@@ -63,6 +85,24 @@ public class Enemy : SpaceObject, IDamageable
     {
         health = startHealth;
         mainCamera = Camera.main; // once (§2.6)
+        spriteRenderer = CameraHelper.FindSprite(gameObject); // once (§2.6)
+    }
+
+    /// <summary>
+    /// Shared frame tick for EVERY enemy (concrete subclasses no longer own Update —
+    /// they override the virtual Move instead). Order matters: move, then update the
+    /// on-screen flag, then the recycle rule. One Update in one place (§2.7).
+    /// </summary>
+    private void Update()
+    {
+        Move();
+
+        if (mainCamera != null)
+        {
+            IsOnScreen = CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera);
+        }
+
+        UpdateDespawn();
     }
 
     private CancellationTokenSource firingCts;
@@ -143,14 +183,32 @@ public class Enemy : SpaceObject, IDamageable
         base.Init();
         health = startHealth;
 
-        // Despawn line: camera bottom edge minus a margin scaled to the sprite, so an
-        // enemy that finishes its movement (or drifts past the screen) is recycled
-        // instead of pooling clones forever. Computed once per spawn (§2.6). The boss
-        // overrides UpdateDespawn and never reaches this line.
-        SpriteRenderer sr = CameraHelper.FindSprite(gameObject);
-        despawnY = mainCamera != null
-            ? mainCamera.ViewportToWorldPoint(new Vector3(0.5f, 0f, 1f)).y - CameraHelper.GetDespawnMarginBelow(mainCamera) - (sr != null ? sr.bounds.size.y : 1f)
-            : float.MinValue;
+        // Recycle lines, computed once per spawn from camera + sprite bounds (§2.6).
+        // Bottom: center below bottom edge − own height = fully out of view (the old
+        // extra margin kept invisible enemies counting as "on screen" for pacing).
+        // Sides: patterns that travel sideways (zigzag diagonals) exit left/right too.
+        // The boss hovers inside its band and never crosses these lines.
+        SpriteRenderer sr = spriteRenderer ?? CameraHelper.FindSprite(gameObject);
+        float halfHeight = sr != null ? sr.bounds.extents.y : 0.5f;
+        float halfWidth = sr != null ? sr.bounds.extents.x : 0.5f;
+        if (mainCamera != null)
+        {
+            Vector3 center = mainCamera.transform.position;
+            float halfViewHeight = mainCamera.orthographicSize;
+            float halfViewWidth = mainCamera.orthographicSize * mainCamera.aspect;
+            despawnY = center.y - halfViewHeight - halfHeight;
+            exitMinX = center.x - halfViewWidth - halfWidth;
+            exitMaxX = center.x + halfViewWidth + halfWidth;
+        }
+        else
+        {
+            despawnY = float.MinValue;
+            exitMinX = float.MinValue;
+            exitMaxX = float.MaxValue;
+        }
+
+        IsOnScreen = true; // just spawned above the top edge: treat as "still in play"
+        stuckTimer = 0f;   // fresh spawn: the stuck-recycle clock starts now
 
         StopFiring();
         StartFiring();
@@ -286,19 +344,43 @@ public class Enemy : SpaceObject, IDamageable
     }
 
     /// <summary>
-    /// Off-screen recycling rule, checked every frame by the concrete enemies'
-    /// Update (they all call Move; this rides along). An enemy BELOW its despawn
-    /// line has left the play area for good: it Deactivates + returns to the pool.
+    /// Off-screen recycling rule, checked every frame by the shared Update above.
+    /// An enemy has left the play area for good once its CENTER drops below the
+    /// bottom edge minus its own half-height (fully outside the view) OR it drifts
+    /// past a side edge: Deactivate + return to the pool. The old rule added a big
+    /// extra margin below the camera, so recycled enemies kept counting as "on
+    /// screen" long after they were invisible — wave pacing waits on THIS line now.
     /// This is NOT a death — no score, no drop, no explosion: memory hygiene only.
-    /// Boss overrides UpdateDespawn (it hovers on screen) so it never self-recycles.
+    /// The boss hovers inside its band and never crosses any edge, so it never
+    /// self-recycles. A "stuck" enemy (its pattern loops forever inside the view —
+    /// e.g. the Target hover) is force-recycled after stuckRecycleSeconds so a wave
+    /// can never block pacing forever (§memory: nothing lives off-play indefinitely).
     /// </summary>
     protected void UpdateDespawn()
     {
         if (!IsActive || !IsAlive) return;
-        if (transform.position.y < despawnY)
+
+        Vector3 pos = transform.position;
+        if (pos.y < despawnY || pos.x < exitMinX || pos.x > exitMaxX)
         {
             Deactivate();
             SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
+            return;
+        }
+
+        // Stuck guard: visible but never progressing toward an edge. The Boss hovers
+        // inside its band for the whole fight and is EXCLUDED — it must survive until
+        // killed, and boss-fight pacing waits for its death on purpose (§2.7).
+        if (stuckRecycleSeconds > 0f && IsOnScreen && !(this is BossEnemy))
+        {
+            stuckTimer += Time.deltaTime;
+            if (stuckTimer >= stuckRecycleSeconds)
+            {
+                Debug.Log("[Enemy] '" + name + "' stayed on screen without leaving for " +
+                    stuckRecycleSeconds + "s — recycling to keep wave pacing moving.");
+                Deactivate();
+                SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
+            }
         }
     }
 

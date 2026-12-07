@@ -291,3 +291,4 @@ MonoBehaviour:
   radialCount: 8
   phaseTwoRateScale: 1.5
   screenEdgeMargin: 0.4
+  hoverAboveMidpoint: 0.5

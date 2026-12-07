@@ -103,6 +103,9 @@ public class WaveManager
                         OnWaveStarted?.Invoke(lap, authoredIndex); // (lap, wave index within lap)
                         authoredIndex++;
                         await player.PlayWave(authored, token);
+                        // Wave pacing (user rule 2026-12-07): the NEXT wave starts only
+                        // after this one's objects are all killed or have left the screen.
+                        await player.WaitForWaveClearAsync(token);
                     }
                 }
                 else
@@ -113,12 +116,17 @@ public class WaveManager
                         EnemyWave wave = GenerateLapWave(lap, i);
                         OnWaveStarted?.Invoke(lap, i + 1);
                         await player.PlayWave(wave, token);
+                        await player.WaitForWaveClearAsync(token); // same rule (§2.7)
                     }
                 }
 
                 // Boss: fixed final wave of every lap (spec: boss after 5-10 waves).
                 OnBossWaveStarted?.Invoke(lap);
                 await player.PlayWave(BossWave(), token);
+                // Nothing else spawns while the boss is on screen (§2.4 note below):
+                // wait until the fight itself ends — the boss leaves play by dying,
+                // so waiting for zero active gameplay objects IS waiting for the kill.
+                await player.WaitForBossFightClearAsync(token);
                 OnLapFinished?.Invoke(lap);
 
                 RampDifficulty();

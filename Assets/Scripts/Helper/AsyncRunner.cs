@@ -26,12 +26,15 @@ public class AsyncRunner : SingletonMono<AsyncRunner>
 
     private IEnumerator RunTaskAsync(Awaitable task, System.Threading.CancellationToken token)
     {
-        while (!task.IsCompleted && !token.IsCancellationRequested)
+        // Wait for the task to finish FIRST, and only inspect the token afterwards.
+        // The old loop broke out as soon as the token fired — that abandoned a task
+        // whose OperationCanceledException was still pending, so Awaitable never
+        // reached IsCompletedSuccessfully and Unity logged "task failed" (observed on
+        // StopWaves during game over). Cancellation is an expected exit: drain it here.
+        while (!task.IsCompleted)
         {
             yield return null; // wait one frame on the main thread
         }
-
-        if (token.IsCancellationRequested) yield break; // caller stopped us: quiet exit
 
         try
         {

@@ -46,3 +46,25 @@ PURELY periodic delta around a FIXED center: Patrol(p,t) = (Amplitude*sin(2π*Fr
 - Bounds measured ONCE per pool Get from the camera (CameraHelper.TryGetHorizontalBand: visible
   X band inset by sprite half-width + margin) and applied as a hard Mathf.Clamp safety net in
   Move(). §2.6 satisfied: no per-frame measurement; the clamp only reads cached floats.
+
+## 2026-12-07 lesson: orthographic viewport depth is distance along view space
+ViewportToWorldPoint(vx, vy, d) returns a point whose world z = cam.z + d (ortho).
+The camera sits at z=-10 and gameplay lives at z=0, so the correct viewport depth is
+-cam.transform.position.z (= 10). Reading "top edge" with d=1 lands at world z=1 — 11
+units IN FRONT of the camera, i.e. far below the visible top: that parked the boss next
+to the player at the bottom. Correct helpers now: GetWorldTopY = cam.position.y +
+orthographicSize; ViewportToGameplayPlane forces world z=0; TryGetHorizontalBand centers
+on cam.position.x. Rule of thumb: never compare world positions computed at a viewport
+depth that is not the gameplay plane.
+
+## 2026-12-07 lesson: one choke point beats per-object bookkeeping
+"Wave cleared" needs every exit path (death, off-screen recycle, pickup) to report out.
+Instead of subscribing to each object, ObjectPool.Return — which ALL paths already call —
+raises OnObjectReturned; the wave player turns it into OnActiveObjectLeft and waits on
+event OR 0.25s poll. Facts flow one way (§2.7): pool reports, wave layer decides.
+
+## 2026-12-07 lesson: despawn lines must match "fully outside the view"
+An exit line BELOW bottom − own half-height (not bottom − extra margin) is what makes
+IsOnScreen and recycling agree; a generous margin keeps invisible objects counting as
+in-play and stalls pacing. Objects publish IsOnScreen once per frame in their own Update
+(cached camera + sprite, §2.6); the wave layer reads flags — it never scans transforms.

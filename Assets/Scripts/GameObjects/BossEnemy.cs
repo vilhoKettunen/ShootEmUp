@@ -68,6 +68,10 @@ public class BossEnemy : Enemy
     private float patrolMinX = float.MinValue;
     private float patrolMaxX = float.MaxValue;
 
+    /// <summary>Hover height ABOVE the vertical screen midpoint (fraction of the
+    /// visible half-height), so the player can actually fly up and shoot it.</summary>
+    [SerializeField] private float hoverAboveMidpoint = 0.5f;
+
     /// <summary>Safety margin (world units) between the sprite and the screen edge.</summary>
     [SerializeField] private float screenEdgeMargin = 0.4f;
 
@@ -112,11 +116,18 @@ public class BossEnemy : Enemy
                 patrolMinX = minX;
                 patrolMaxX = maxX;
 
-                // Hover line: top edge minus its own height minus the entry offset, so
-                // the descent from spawn lands inside the visible area near the top.
+                // Hover line: FIXED 2026-12-07 (the boss sat at the BOTTOM of the screen).
+                // The old formula read the camera's TOP edge through ViewportToWorldPoint
+                // at z=1 while the camera sits at z=-10 — that projects the point 11 units
+                // in FRONT of the camera, i.e. way below the visible top (ortho cameras
+                // project along +z from their own plane). Correct math: top edge =
+                // cam.transform.position.y + orthographicSize; hover = midpoint plus a
+                // fraction of the half-height, so the boss always flies above the middle.
                 float halfHeight = sr != null ? sr.bounds.extents.y : 1.5f;
-                float topY = cam.ViewportToWorldPoint(new Vector3(0.5f, 1f, 1f)).y;
-                hoverPoint = new Vector2((minX + maxX) * 0.5f, topY - halfHeight - Mathf.Abs(entryMovement.TargetOffset.y));
+                float topY = cam.transform.position.y + cam.orthographicSize;
+                float midY = cam.transform.position.y;
+                float hoverY = midY + (topY - midY) * Mathf.Clamp01(hoverAboveMidpoint);
+                hoverPoint = new Vector2((minX + maxX) * 0.5f, hoverY - halfHeight);
 
                 float distance = (hoverPoint - spawnOrigin).magnitude;
                 entryDuration = entryMovement.Speed > 0f ? distance / entryMovement.Speed : 0f;
@@ -189,11 +200,9 @@ public class BossEnemy : Enemy
         transform.position = pos;
     }
 
-    /// <summary>Per-frame: advance entry/traverse (same Update shape as the other enemies).</summary>
-    private void Update()
-    {
-        Move();
-    }
+    /// <summary>Per-frame movement lives in the BASE Enemy.Update (it calls this
+    /// Move, then tracks on-screen state + despawn). BossEnemy owns ONLY its
+    /// phased pattern (§2.7) — no second Update here.</summary>
 
     /// <summary>Override: phase-2 traverse is wider + faster (data stays in the SO; code scales it).</summary>
     protected override Vector2 GetAimDirection()

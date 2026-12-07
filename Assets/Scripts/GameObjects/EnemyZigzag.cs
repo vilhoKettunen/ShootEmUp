@@ -64,11 +64,4 @@ public class EnemyZigzag : Enemy
         }
         return Vector2.down; // safe fallback with no camera
     }
-
-    /// <summary>Per-frame: advance the movement.</summary>
-    private void Update()
-    {
-        Move();
-        UpdateDespawn();
-    }
 }

@@ -22,6 +22,28 @@ public abstract class Collectable : SpaceObject
     private float elapsed;
     private bool initialized;
 
+    /// <summary>Camera + sprite cached once in Awake (§2.6) for the off-screen recycle rule.</summary>
+    private Camera mainCamera;
+    private SpriteRenderer spriteRenderer;
+
+    /// <summary>World-space Y below which a missed drop scrolls back into the pool —
+    /// computed once per spawn (§2.6).</summary>
+    private float despawnY;
+
+    /// <summary>Side-edge exit lines (X); computed once per spawn like despawnY (§2.6).</summary>
+    private float exitMinX;
+    private float exitMaxX;
+
+    /// <summary>True while the CENTER is inside the camera view (updated once per frame
+    /// here; wave pacing reads it without scanning, §2.6).</summary>
+    public bool IsOnScreen { get; private set; } = true;
+
+    private void Awake()
+    {
+        mainCamera = Camera.main; // once (§2.6)
+        spriteRenderer = CameraHelper.FindSprite(gameObject); // once (§2.6)
+    }
+
     /// <summary>
     /// A short human-readable description of what this collectable
     /// WOULD do if implemented (e.g. "switch to SpreadGun", "level up weapon").
@@ -53,14 +75,36 @@ public abstract class Collectable : SpaceObject
     public override void Init()
     {
         base.Init();
-        SpriteRenderer sr = GetComponent<SpriteRenderer>();
-        if (sr != null) sr.enabled = true;
+        SpriteRenderer visible = GetComponent<SpriteRenderer>();
+        if (visible != null) visible.enabled = true;
 
         // Remember where this instance spawned so Move() can compute absolute
         // positions from its movement SO (§2.8: the prefab carries the SO).
         spawnOrigin = transform.position;
         elapsed = 0f;
         initialized = true;
+
+        // Recycle line for a MISSED drop: center fully outside the view (bottom edge
+        // − own height, plus side edges), once per spawn (§2.6) — pickups are pooled
+        // too, so one that drifts past the player must return to the queue instead of
+        // falling forever or hovering off-screen blocking wave pacing.
+        SpriteRenderer sr = spriteRenderer ?? CameraHelper.FindSprite(gameObject);
+        float halfHeight = sr != null ? sr.bounds.extents.y : 0.5f;
+        float halfWidth = sr != null ? sr.bounds.extents.x : 0.5f;
+        if (mainCamera != null)
+        {
+            Vector3 center = mainCamera.transform.position;
+            despawnY = center.y - mainCamera.orthographicSize - halfHeight;
+            exitMinX = center.x - mainCamera.orthographicSize * mainCamera.aspect - halfWidth;
+            exitMaxX = center.x + mainCamera.orthographicSize * mainCamera.aspect + halfWidth;
+        }
+        else
+        {
+            despawnY = float.MinValue;
+            exitMinX = float.MinValue;
+            exitMaxX = float.MaxValue;
+        }
+        IsOnScreen = true; // spawned on screen: still in play until it actually leaves
     }
 
     /// <summary>
@@ -112,5 +156,19 @@ public abstract class Collectable : SpaceObject
     private void Update()
     {
         Move(); // frame tick → the virtual drift above
+
+        if (mainCamera != null)
+        {
+            IsOnScreen = CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera);
+        }
+
+        // A drop that drifted fully past the bottom or a side of the screen is over:
+        // recycle it to the pool like everything else — no pickup was taken, nothing scored.
+        Vector3 pos = transform.position;
+        if (IsActive && IsAlive && (pos.y < despawnY || pos.x < exitMinX || pos.x > exitMaxX))
+        {
+            Deactivate();
+            SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);
+        }
     }
 }

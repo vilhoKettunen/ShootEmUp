@@ -245,3 +245,10 @@ confusing because OTHER loading paths (AssetDatabase by GUID) kept working, so t
 - Rule: documentation belongs in Assets/Scripts/documentation/, never in .asset/.prefab YAML.
 - Color32.rgba packing: r | g<<8 | b<<16 | a<<24 — r is the LEAST significant byte. Decode any
   decimal color key with that order before trusting it; wrong byte order silently changes colors.
+
+## 2026-12-07 lesson: pool reuse re-runs Init(), never the field initializers
+C# field initializers (IsAlive = true) run ONCE when Unity builds the component. A pooled
+instance that died (Die() → IsAlive=false) and was later Get() again skipped every
+initializer — SpaceObject.Init() fixed IsActive but not IsAlive, so recycled enemies came
+back immune to damage with frozen movement gates, and the reused boss would have hung the
+uncapped boss-fight wait. Rule: whatever a death path flips, the pool's Get hook flips back.

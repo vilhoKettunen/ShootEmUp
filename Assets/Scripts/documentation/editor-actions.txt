@@ -109,6 +109,59 @@ is exactly what made UI look "missing" in earlier rounds — if you ever add one
   center must be fixed and the delta purely periodic; measure bounds from the camera once,
   never per frame (§2.6). NO EDITOR WORK NEEDED: pattern/amplitude/frequency live in the
   .asset, margin in the prefab YAML — Unity just reimports them.
+- FIXED 2026-12-07 (boss stuck at the BOTTOM of the screen; screenshot showed it beside
+  the player): orthographic cameras project along +z from their OWN plane (camera z=-10),
+  so ViewportToWorldPoint(..., z=1) gives a point at WORLD z=1 — 11 units IN FRONT of
+  the camera = far below the visible top. The boss hover read "top edge" that way and
+  parked ~22 units low; the player spawn (z=0 viewport depth) sat behind the camera and
+  projected near the bottom too. Fix: CameraHelper.GetWorldTopY = cam.position.y +
+  orthographicSize, ViewportToGameplayPlane uses viewport depth -cam.z (= world z=0),
+  TryGetHorizontalBand centers on cam.position.x; BossEnemy hover = midpoint + 50% of
+  the upper half-height (hoverAboveMidpoint in the prefab) so it flies ABOVE halfway.
+  Teaching point: viewport depth is distance ALONG view space, not "a small number".
+- FIXED 2026-12-07 ("next wave only after all enemies cleared or despawned" + "nothing
+  spawns during the boss"): WaveManager now awaits EnemyWavePlayer.WaitForWaveClearAsync
+  after every normal wave and WaitForBossFightClearAsync after the boss wave. The pool's
+  Return became the single choke point: it raises OnObjectReturned; ApplicationController
+  forwards it to EnemyWavePlayer.NotifyObjectLeft; enemies/obstacles/pickups publish an
+  IsOnScreen flag updated once per frame in their own Update (§2.6). Clear = no active
+  gameplay objects (bullets and effects excluded — they outlive waves) or all of them
+  fully outside the view. Cap 20s for normal waves so a stuck object cannot freeze the
+  endless loop; the boss wait has NO cap because it ends on the kill, by design.
+- FIXED 2026-12-07 ("enemies don't despawn yet"): exit lines were too generous — the
+  old enemy line added an extra half-screen margin BELOW the camera (GetDespawnMarginBelow),
+  so recycled enemies counted as on-screen for seconds after vanishing; pickups had NO
+  recycle rule at all. Now every pooled gameplay object recycles when its CENTER is fully
+  outside the view: bottom edge − own half-height, plus both side edges (computed once per
+  spawn from camera + sprite bounds, §2.6). Extra safety: stuckRecycleSeconds 14 on the
+  five enemy prefabs force-recycles an enemy that sits visibly forever without reaching an
+  edge (the Dropper's Target hover genuinely loops on screen — its wave would otherwise
+  block pacing). The boss is excluded: it must survive until killed.
+- NOTE 2026-12-07 (bullets): Bullet already recycled off-screen, but SpriteBoundsInCameraView
+  checks corners for LARGE sprites, so bullets lingered a few frames past the edge. Now
+  fine — bullets are excluded from wave pacing anyway; nothing else spawns during boss.
+- FIXED 2026-12-07 (BLOCKER found by the pacing verifier BEFORE play-test — recycled
+  objects came back DEAD): SpaceObject.Init() re-armed IsActive but never IsAlive, so a
+  pooled instance that had died once returned permanently dead-flagged: immune to bullets,
+  frozen movement gates, bombs skipping them, and lap-2's reused boss waiting forever.
+  Init() now sets IsAlive = true too — one base rule covers every pooled type (§2.7).
+  Teaching point: a pool hands back the SAME instance — every state Die() flipped must be
+  re-flipped by Init(); "constructor default" does not run again on reuse.
+- FIXED 2026-12-07 (HUD clobbered): HandleWaveStarted wrote the WAVE index into the HUD's
+  "Level:" text, which belongs to the WEAPON LEVEL (spec). Removed; wave info lives in the
+  console trail only until a dedicated wave label exists.
+- FIXED 2026-12-07 (AsyncRunner logged "task failed" on StopWaves): its loop abandoned
+  tasks the moment the token fired, leaving the OperationCanceledException undrained; it
+  now waits for completion and swallows cancellation as the expected exit.
+- FIXED 2026-12-07 (pool data smell): PoolSpaceObjects row 1 (PlayersShip) registered
+  colorID white — any future "spawn by color" could spawn a SHIP. Alpha set to 0 (= no
+  color registered; the pool treats alpha 0 as the unset sentinel).
+- FIXED 2026-12-07 (boss entry was ~10s of slow descent): BossEntryMovement speed 2 → 5,
+  so the dive reaches the hover line in ~4-5s.
+- NOTE 2026-12-07 (pause + timers): Awaitable delays run on UNSCALED time by design here
+  (respawn grace must survive pause); wave pacing keeps counting while paused but spawned
+  objects sit frozen until unpause. If you want waves fully halted during pause, say so —
+  that is a one-line cancel-on-pause in WaveManager.
 - NOTE 2026-12-07 (merge): origin/master "added waves and more enemyes but still needs
   polish" merged into local master; conflicts resolved keeping the working code (GUID loads,
   pool self-heal, EventSystem guard, verified pool asset) — nothing from that push was lost,

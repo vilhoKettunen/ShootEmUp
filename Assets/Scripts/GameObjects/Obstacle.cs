@@ -29,12 +29,24 @@ public class Obstacle : SpaceObject
     /// <summary>Scene camera cached once (§2.6) for the off-screen recycle rule.</summary>
     private Camera mainCamera;
 
+    /// <summary>Sprite renderer for bounds + on-screen checks — cached once in Awake (§2.6).</summary>
+    private SpriteRenderer spriteRenderer;
+
     /// <summary>World-space Y below which this obstacle scrolls back into the pool.</summary>
     private float despawnY;
+
+    /// <summary>Side-edge exit lines (X); computed once per spawn like despawnY (§2.6).</summary>
+    private float exitMinX;
+    private float exitMaxX;
+
+    /// <summary>True while the CENTER is inside the camera view (updated once per frame
+    /// here, read by wave pacing — never scanned per frame from outside, §2.6).</summary>
+    public bool IsOnScreen { get; private set; } = true;
 
     private void Awake()
     {
         mainCamera = Camera.main; // once (§2.6)
+        spriteRenderer = CameraHelper.FindSprite(gameObject); // once (§2.6)
     }
 
     /// <summary>Damage dealt to the player on contact.</summary>
@@ -62,11 +74,27 @@ public class Obstacle : SpaceObject
         spawnOrigin = transform.position;
         initialized = movementParameters != null;
 
-        // Recycle line: bottom edge + sprite-height margin, computed once per spawn (§2.6).
-        SpriteRenderer sr = CameraHelper.FindSprite(gameObject);
-        despawnY = mainCamera != null
-            ? mainCamera.ViewportToWorldPoint(new Vector3(0.5f, 0f, 1f)).y - (sr != null ? sr.bounds.size.y : 2f)
-            : float.MinValue;
+        // Recycle lines: center fully outside the view (bottom edge − own height, and
+        // side edges − own half-width), computed once per spawn (§2.6). No extra
+        // margin: an invisible obstacle must not keep blocking wave pacing.
+        SpriteRenderer sr = spriteRenderer ?? CameraHelper.FindSprite(gameObject);
+        float halfHeight = sr != null ? sr.bounds.extents.y : 1f;
+        float halfWidth = sr != null ? sr.bounds.extents.x : 1f;
+        if (mainCamera != null)
+        {
+            Vector3 center = mainCamera.transform.position;
+            despawnY = center.y - mainCamera.orthographicSize - halfHeight;
+            exitMinX = center.x - mainCamera.orthographicSize * mainCamera.aspect - halfWidth;
+            exitMaxX = center.x + mainCamera.orthographicSize * mainCamera.aspect + halfWidth;
+        }
+        else
+        {
+            despawnY = float.MinValue;
+            exitMinX = float.MinValue;
+            exitMaxX = float.MaxValue;
+        }
+
+        IsOnScreen = true; // just spawned above the top edge: still in play
 
         if (!initialized)
         {
@@ -91,14 +119,22 @@ public class Obstacle : SpaceObject
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
     }
 
-    /// <summary>Per-frame: advance the scroll + off-screen recycle.</summary>
+    /// <summary>Per-frame: advance the scroll, track on-screen state, recycle off-screen.</summary>
     private void Update()
     {
         Move();
 
+        if (mainCamera != null)
+        {
+            IsOnScreen = CameraHelper.SpriteBoundsInCameraView(spriteRenderer, mainCamera);
+        }
+
         // Same memory-hygiene rule as Enemy.UpdateDespawn, owned locally (Obstacle is a
-        // SpaceObject, not an Enemy — §2.7 keeps the classes independent).
-        if (IsActive && IsAlive && transform.position.y < despawnY)
+        // SpaceObject, not an Enemy — §2.7 keeps the classes independent). Fully out of
+        // view (bottom or either side) → recycle; invisible obstacles must not block
+        // wave pacing.
+        Vector3 pos = transform.position;
+        if (IsActive && IsAlive && (pos.y < despawnY || pos.x < exitMinX || pos.x > exitMaxX))
         {
             Deactivate();
             SingletonMono<ApplicationController>.CurrentSafe?.ObjectPool.Return(this);

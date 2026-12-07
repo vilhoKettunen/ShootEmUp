@@ -77,16 +77,21 @@ public abstract class SpaceObject : MonoBehaviour
 
     /// <summary>
     /// Pool "Get" hook: make this object ready-for-use and active again.
-    /// Default flips the shared state AND re-enables every SpriteRenderer in the
-    /// subtree: pooled instances can be returned while a visual coroutine left
-    /// a renderer switched off (the respawn blink), and "ready-for-use" means
-    /// visible again — one base rule covers ship, enemies, pickups and effects,
-    /// so no subclass has to remember it (§2.7 the pool lifecycle owns this).
-    /// Called by ObjectPool.Get, never by game code directly.
+    /// Default re-arms the shared state — IsActive AND IsAlive — and re-enables
+    /// every SpriteRenderer in the subtree: pooled instances can be returned while
+    /// a death (Die() → IsAlive=false) or a visual coroutine left them switched
+    /// off, and "ready-for-use" means alive + visible again. Without the IsAlive
+    /// re-arm a RECYCLED instance comes back permanently dead-flagged: immune to
+    /// damage, movement/recycle gates frozen (verified 2026-12-07 — lap-2 reuse of
+    /// stuck-recycled enemies would have broken bombs AND the boss-fight wait).
+    /// One base rule covers ship, enemies, pickups and effects, so no subclass has
+    /// to remember it (§2.7 the pool lifecycle owns this). Called by ObjectPool.Get,
+    /// never by game code directly.
     /// </summary>
     public virtual void Init()
     {
         IsActive = true;
+        IsAlive = true; // Die() flipped it false on the previous life — re-arm here
 
         SpriteRenderer[] renderers = GetComponentsInChildren<SpriteRenderer>(true);
         for (int i = 0; i < renderers.Length; i++)

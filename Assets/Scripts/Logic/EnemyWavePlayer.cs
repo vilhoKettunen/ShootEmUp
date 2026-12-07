@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
@@ -31,11 +32,137 @@ public class EnemyWavePlayer
     /// ApplicationController subscribes: lap speed ramp + death subscriptions.</summary>
     public event Action<SpaceObject> OnSpawned;
 
+    /// <summary>Fires when ANY active gameplay object (enemy/obstacle/pickup/bullet)
+    /// leaves play — killed or recycled off-screen. WaveManager listens to pace waves:
+    /// "next wave only after everything of this one is cleared or despawned" (§2.7:
+    /// the player reports facts, the manager decides pacing). Backed by a field so
+    /// owners can RAISE it too (C# forbids invoking another type's event — same rule
+    /// that gave Enemy.NotifyHealthChanged).</summary>
+    private event Action OnActiveObjectLeftBacking;
+    public event Action OnActiveObjectLeft
+    {
+        add => OnActiveObjectLeftBacking += value;
+        remove => OnActiveObjectLeftBacking -= value;
+    }
+
+    /// <summary>Raise hook for owners (ApplicationController): one call per object
+    /// leaving play, from the pool's Return choke point and from enemy deaths.</summary>
+    public void NotifyObjectLeft() => OnActiveObjectLeftBacking?.Invoke();
+
+    /// <summary>Hard cap for the wait-for-clear loop (seconds). A stuck object must
+    /// never freeze the endless loop forever.</summary>
+    public const float MaxClearWaitSeconds = 20f;
+
     public EnemyWavePlayer(ObjectPool pool, Camera camera, SOPoolSpaceObjects poolConfig)
     {
         this.pool = pool;
         this.camera = camera;
         this.poolConfig = poolConfig;
+    }
+
+    /// <summary>Gameplay objects (Enemy / Obstacle / Collectable — NOT bullets: they
+    /// stream constantly and are not wave content). Counted from the pool's own
+    /// registry, so nothing "finds" objects in the scene (§2.5 + §2.6).</summary>
+    public int ActiveGameplayCount()
+    {
+        List<SpaceObject> active = pool.EnumerateActive();
+        int count = 0;
+        for (int i = 0; i < active.Count; i++)
+        {
+            SpaceObject so = active[i];
+            if (so is Enemy || so is Obstacle || so is Collectable) count++;
+        }
+        return count;
+    }
+
+    /// <summary>True when every ACTIVE gameplay object has left the camera view: the
+    /// wave grid may have finished spawning while enemies are still flying — waiting
+    /// for THIS (not just for deaths) is what "cleared or off the screen" means.</summary>
+    public bool AllGameplayOffScreen()
+    {
+        List<SpaceObject> active = pool.EnumerateActive();
+        for (int i = 0; i < active.Count; i++)
+        {
+            SpaceObject so = active[i];
+            if (!(so is Enemy || so is Obstacle || so is Collectable)) continue;
+
+            // Objects publish their own on-screen flag, updated once per frame in
+            // their Update (§2.6). Effects are excluded above: explosions outlive waves.
+            bool onScreen = so switch
+            {
+                Enemy enemy => enemy.IsOnScreen,
+                Obstacle obstacle => obstacle.IsOnScreen,
+                Collectable collectable => collectable.IsOnScreen,
+                _ => true, // unknown gameplay type: assume still in play (conservative)
+            };
+            if (onScreen) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Wait until no gameplay object remains ACTIVE, or nothing is left ON
+    /// SCREEN, or the hard cap expires. Polls on the OnActiveObjectLeft event and a
+    /// 0.25 s fallback timer — never per frame (§2.6).</summary>
+    public async Awaitable WaitForWaveClearAsync(CancellationToken token)
+    {
+        float waited = 0f;
+        while (!token.IsCancellationRequested && ActiveGameplayCount() > 0 && !AllGameplayOffScreen())
+        {
+            // Either signal wakes us: an object left play, or a short poll tick.
+            await WaitForEitherAsync(token);
+            waited += 0.25f;
+            if (waited >= MaxClearWaitSeconds)
+            {
+                Debug.LogWarning("[EnemyWavePlayer] Wave-clear wait hit the " + MaxClearWaitSeconds +
+                    "s cap with objects still active — continuing anyway.");
+                return;
+            }
+        }
+    }
+
+    /// <summary>Wait for the NEXT of: an object leaving play, or a 0.25 s poll tick.
+    /// Built on AwaitableCompletionSource (Unity 6000.5 has no ParallelWhenAnyAsync):
+    /// whichever handler fires first completes the shared source; both handlers clean
+    /// themselves up in finally so no subscription leaks (§2.7).</summary>
+    private async Awaitable WaitForEitherAsync(CancellationToken token)
+    {
+        AwaitableCompletionSource source = new AwaitableCompletionSource();
+
+        Action leftHandler = () => source.TrySetResult();
+        AsyncRunner.Current?.Run(WaitForTickAsync(source, token), token);
+        OnActiveObjectLeft += leftHandler;
+        try
+        {
+            await source.Awaitable;
+        }
+        finally
+        {
+            OnActiveObjectLeft -= leftHandler; // symmetry even on cancellation
+        }
+    }
+
+    /// <summary>The poll-tick half of WaitForEitherAsync: completes the shared source
+    /// after 0.25 s (throws OperationCanceledException when the token fires, which the
+    /// caller's await re-raises — the expected wave-abort path).</summary>
+    private static async Awaitable WaitForTickAsync(AwaitableCompletionSource source, CancellationToken token)
+    {
+        await Awaitable.WaitForSecondsAsync(0.25f, token);
+        source.TrySetResult();
+    }
+
+    /// <summary>Boss-fight pacing: wait until NOTHING gameplay is active anymore — the
+    /// boss fight ends only when the boss DIES (it hovers inside its band and never
+    /// self-recycles), so this is effectively "wait for the kill". The pool itself is
+    /// the source of truth: it reports every Return through OnObjectReturned, which
+    /// wakes this wait. No cap: a boss fight may legitimately last minutes, and nothing
+    /// else spawns meanwhile. Drops drift down and recycle on their own; bullets are
+    /// excluded from the count.</summary>
+    public async Awaitable WaitForBossFightClearAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested && ActiveGameplayCount() > 0)
+        {
+            await WaitForEitherAsync(token);
+        }
     }
 
     /// <summary>
@@ -107,11 +234,11 @@ public class EnemyWavePlayer
 
             // Stay inside the camera view even after spacing pushes (Hard preset fills
             // 5 cells per row; a naive push could shove the last spawn off-screen right).
+            // Plane math (§2.6-safe, once per row): half-width around the camera's own x.
             if (camera != null)
             {
-                Vector3 center = camera.ViewportToWorldPoint(new Vector3(0.5f, 1f, 1f));
                 float halfWidth = camera.orthographicSize * camera.aspect;
-                pos.x = Mathf.Min(pos.x, center.x + halfWidth - MinSpawnSpacing * 0.5f);
+                pos.x = Mathf.Min(pos.x, camera.transform.position.x + halfWidth - MinSpawnSpacing * 0.5f);
             }
             lastX = pos.x;
 

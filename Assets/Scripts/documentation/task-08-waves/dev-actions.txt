@@ -50,3 +50,13 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - [x] SOMovementParameters.MovePattern gained Patrol (enum value 4); GetPosition dispatches it.
 - [x] BossTraverseMovement.asset: pattern 4, amplitude 7, frequency 0.25 (~4 s per sweep).
 - [ ] Play-test: boss must sweep left-right near the top, stay visible through phase 2 + laps.
+
+## Update 2026-12-07 — wave pacing: next wave waits for the previous to clear
+- [x] WaveManager awaits EnemyWavePlayer.WaitForWaveClearAsync after each normal wave.
+- [x] Clear rule: no active gameplay objects (Enemy/Obstacle/Collectable; bullets and
+      effects excluded — they outlive waves) OR every one of them fully off-screen.
+- [x] Signals: pool Return raises OnObjectReturned → AC forwards NotifyObjectLeft;
+      plus a 0.25s poll tick via AwaitableCompletionSource (no ParallelWhenAnyAsync in
+      Unity 6000.5 — custom event + raise hook, same pattern as NotifyHealthChanged).
+- [x] Cap 20s with warning so a stuck object cannot freeze the endless loop forever.
+- [ ] Play-test: waves come one at a time; gap after each wave ≈ last enemy's flight.

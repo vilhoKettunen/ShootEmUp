@@ -55,11 +55,4 @@ public class EnemyDropper : Enemy
         elapsed += Time.deltaTime * SpeedScale; // lap ramp scales movement speed
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
     }
-
-    /// <summary>Per-frame: advance the movement + off-screen recycle.</summary>
-    private void Update()
-    {
-        Move();
-        UpdateDespawn();
-    }
 }

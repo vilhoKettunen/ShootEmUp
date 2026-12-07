@@ -491,6 +491,11 @@ public class ApplicationController : SingletonMono<ApplicationController>
         wavePlayer = new EnemyWavePlayer(ObjectPool, mainCamera ?? FallbackCamera, poolConfig);
         wavePlayer.OnSpawned += HandleSpawnedObject; // speed ramp + death subscriptions (§2.4 data flow)
 
+        // Wave pacing bridge: the pool reports every Return (death / off-screen
+        // recycle / pickup), the player forwards it as OnActiveObjectLeft so the
+        // manager can wait for a wave to clear (§2.7: facts flow one way).
+        ObjectPool.OnObjectReturned += PoolReturnBridge; // named handler: OnDestroy removes it (§2.7)
+
         // Optional authored sequence asset (Resources/WaveSequence). Empty list =
         // procedural waves from the difficulty settings — the normal path.
         SOWaveSequence sequenceAsset = Resources.Load<SOWaveSequence>("WaveSequence");
@@ -528,6 +533,17 @@ public class ApplicationController : SingletonMono<ApplicationController>
         {
             wavePlayer.OnSpawned -= HandleSpawnedObject; // symmetry (§2.7)
         }
+
+        if (ObjectPool != null)
+        {
+            ObjectPool.OnObjectReturned -= PoolReturnBridge; // symmetry (§2.7)
+        }
+    }
+
+    /// <summary>Named bridge handler so OnDestroy can unsubscribe it (§2.7).</summary>
+    private void PoolReturnBridge(SpaceObject obj)
+    {
+        wavePlayer?.NotifyObjectLeft();
     }
 
     // ------------------------------------------------------------------
@@ -704,11 +720,14 @@ public class ApplicationController : SingletonMono<ApplicationController>
     // Wave events → HUD / music / speed ramp
     // ------------------------------------------------------------------
 
-    /// <summary>WaveManager: a normal wave started. HUD wave-group readout.</summary>
+    /// <summary>WaveManager: a normal wave started. Play-test trail only — the HUD
+    /// "Level:" readout belongs to the WEAPON LEVEL (spec: HUD shows weapon + its
+    /// level), so the wave index must NOT write through UpdateLevel (verifier caught
+    /// every wave start clobbering it). A dedicated wave label is a prefab change;
+    /// until then the console trail carries the lap/wave info.</summary>
     private void HandleWaveStarted(int lap, int waveIndex)
     {
-        Debug.Log("[ApplicationController] Lap " + lap + " wave " + (waveIndex + 1)); // play-test trail
-        UiViewHud.Instance?.UpdateLevel(waveIndex + 1);
+        Debug.Log("[ApplicationController] Lap " + lap + " wave " + (waveIndex + 1)); // play-test trail (§STEP 7)
     }
 
     /// <summary>WaveManager: the boss wave started — boss bar on, battle music.</summary>
@@ -859,8 +878,12 @@ public class ApplicationController : SingletonMono<ApplicationController>
         Player = spawned;
         SubscribePlayerEvents();
 
-        Vector3 bottom = mainCamera.ViewportToWorldPoint(new Vector3(0.5f, 0.1f, 0f));
-        bottom.z = 0f;
+        // Player start: near the BOTTOM of the view, on the gameplay plane z=0.
+        // ViewportToGameplayPlane uses viewport depth -cam.z so the point lands ON
+        // the camera plane (the old z=0 read sat 10 units BEHIND an ortho camera at
+        // z=-10 and projected far below the visible bottom — same class of bug as
+        // the boss hover; see CameraHelper.GetWorldTopY).
+        Vector3 bottom = CameraHelper.ViewportToGameplayPlane(mainCamera, new Vector3(0.5f, 0.1f, 0f));
         Player.transform.position = bottom;
 
         Player.Activate(); // Get already ran Init(); explicit for clarity on the respawn path
@@ -936,6 +959,8 @@ public class ApplicationController : SingletonMono<ApplicationController>
         UiViewHud.Instance?.SetBossBarVisible(false);
 
         ObjectPool?.ReturnAll();
+        // The ship is NOT wave content: keep it tracked for bomb clears, but the
+        // gameplay-type filter in EnemyWavePlayer never counts it toward "wave cleared".
         InputController.Current?.SetGameplayInput(false);
 
         // The ship is pooled too: ReturnAll recycled it, so the hub drops its
@@ -955,6 +980,16 @@ public class ApplicationController : SingletonMono<ApplicationController>
     /// </summary>
     private void HandleSpawnedObject(SpaceObject obj)
     {
+        // Wave pacing: any pooled object that ENTERS play is tracked; every path out
+        // of play (death, off-screen recycle, pickup) raises OnActiveObjectLeft through
+        // the pool's Return — one choke point, no per-object bookkeeping (§2.7).
+        // Effects are NOT gameplay content: an explosion outlives its wave and must
+        // never hold the next wave hostage.
+        if (obj != null && obj.gameObject.activeInHierarchy && !(obj is Effect))
+        {
+            ObjectPool.TrackInstance(obj);
+        }
+
         if (obj is Enemy enemy)
         {
             if (!subscribedEnemies.Contains(enemy))
@@ -1006,6 +1041,9 @@ public class ApplicationController : SingletonMono<ApplicationController>
 
         enemy.OnEnemyDied -= HandleEnemyDied;
         subscribedEnemies.Remove(enemy);
+
+        // Wave pacing: this object has left play (killed) — wake the clear-wait.
+        wavePlayer?.NotifyObjectLeft();
 
         RollDrop(enemy);
 

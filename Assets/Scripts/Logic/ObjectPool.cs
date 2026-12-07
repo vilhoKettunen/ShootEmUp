@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -87,12 +88,12 @@ public class ObjectPool
         Queue<SpaceObject> queue = new Queue<SpaceObject>();
         for (int i = 0; i < initialSize; i++)
         {
-            GameObject go = Object.Instantiate(prefab);
+            GameObject go = UnityEngine.Object.Instantiate(prefab);
             go.SetActive(false);
             SpaceObject obj = go.GetComponent<SpaceObject>();
             if (obj == null)
             {
-                Object.Destroy(go);
+                UnityEngine.Object.Destroy(go);
                 continue;
             }
             ParkUnderContainer(obj);
@@ -111,6 +112,49 @@ public class ObjectPool
     {
         return prefab != null && pools.ContainsKey(prefab);
     }
+
+    /// <summary>
+    /// Recycle an instance back to its pool (reset + deactivate + enqueue to
+    /// the back). Returns true when the object actually entered a queue, false
+    /// when it was not pool-owned — so owners (e.g. wave pacing) can react
+    /// instead of guessing.
+    /// </summary>
+    public bool Return<T>(T obj) where T : SpaceObject
+    {
+        if (obj == null) return false;
+
+        if (!objectPrefabs.TryGetValue(obj, out GameObject prefab))
+        {
+            Debug.LogWarning("[ObjectPool] '" + obj.name +
+                "' was returned but was never created from a registered prefab — skipping.");
+            return false;
+        }
+
+        obj.ResetObject();
+        obj.gameObject.SetActive(false);
+        pools[prefab].Enqueue(obj);
+
+        // Wave pacing rides on this choke point: every path out of play (death,
+        // off-screen recycle, pickup) ends HERE, so one event covers them all.
+        OnObjectReturned?.Invoke(obj);
+        return true;
+    }
+
+    /// <summary>Raised when an instance actually enters a pool queue. Wave pacing
+    /// listens (via ApplicationController) to wake its "wave cleared" wait (§2.7:
+    /// the pool reports a fact, the wave layer decides what it means).</summary>
+    public event Action<SpaceObject> OnObjectReturned;
+
+    /// <summary>Extra objects to include in EnumerateActive even though they were not
+    /// instantiated by Get (e.g. the player ship, spawned through Register+Instantiate).
+    /// Tracked so "who is still in play" is complete; entries are pruned when dead.</summary>
+    public void TrackInstance(SpaceObject obj)
+    {
+        if (obj == null || trackedExtra.Contains(obj)) return;
+        trackedExtra.Add(obj);
+    }
+
+    private readonly List<SpaceObject> trackedExtra = new List<SpaceObject>();
 
     /// <summary>
     /// Maps a color to the prefab that represents it, so effects can be fetched
@@ -173,11 +217,11 @@ public class ObjectPool
         }
         else
         {
-            GameObject go = Object.Instantiate(prefab);
+            GameObject go = UnityEngine.Object.Instantiate(prefab);
             so = go.GetComponent<SpaceObject>();
             if (so == null)
             {
-                Object.Destroy(go);
+                UnityEngine.Object.Destroy(go);
                 Debug.LogError("[ObjectPool] Prefab '" + prefab.name +
                     "' has no SpaceObject-derived component on its ROOT.");
                 return null;
@@ -208,29 +252,11 @@ public class ObjectPool
     }
 
     /// <summary>
-    /// Recycle an instance back to its pool (reset + deactivate + enqueue to
-    /// the back).
-    /// </summary>
-    public void Return<T>(T obj) where T : SpaceObject
-    {
-        if (obj == null) return;
-
-        if (!objectPrefabs.TryGetValue(obj, out GameObject prefab))
-        {
-            Debug.LogWarning("[ObjectPool] '" + obj.name +
-                "' was returned but was never created from a registered prefab — skipping.");
-            return;
-        }
-
-        obj.ResetObject();
-        obj.gameObject.SetActive(false);
-        pools[prefab].Enqueue(obj);
-    }
-
-    /// <summary>
     /// Snapshot of every currently-ACTIVE pooled instance. Used by the bomb
-    /// (screen-clear damage) and by ReturnAll(). A snapshot list, not a live
-    /// enumerator: game code may Return objects while iterating it safely.
+    /// (screen-clear damage), by ReturnAll(), and by wave pacing (who is still in
+    /// play). A snapshot list, not a live enumerator: game code may Return objects
+    /// while iterating it safely. Includes TrackInstance extras (the player ship)
+    /// and prunes destroyed entries as we walk.
     /// </summary>
     public List<SpaceObject> EnumerateActive()
     {
@@ -241,6 +267,12 @@ public class ObjectPool
             {
                 active.Add(pair.Key);
             }
+        }
+        for (int i = trackedExtra.Count - 1; i >= 0; i--)
+        {
+            SpaceObject obj = trackedExtra[i];
+            if (obj == null) { trackedExtra.RemoveAt(i); continue; } // destroyed: prune
+            if (obj.gameObject.activeSelf && !active.Contains(obj)) active.Add(obj);
         }
         return active;
     }

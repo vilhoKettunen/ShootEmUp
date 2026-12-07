@@ -79,26 +79,60 @@ public static class CameraHelper
         float t = (index + 0.5f) / count;
         float viewportX = 0.1f + t * 0.8f;
 
-        // The camera's TOP edge in world space, at the camera's center depth
-        // (z=1 in viewport). We push the spawn slightly ABOVE that edge so
-        // the object enters the view naturally (and, if a sprite is provided,
-        // we account for its bounds height so the whole object starts off-screen).
-        Vector3 camTopWorld = cam.ViewportToWorldPoint(new Vector3(viewportX, 1f, 1f));
+        // X at that fraction of the visible width, on the camera's own plane —
+        // ViewportToWorldPoint with viewport depth would land off-plane (see
+        // GetWorldTopY). Y = the TRUE world top edge (GetWorldTopY) pushed above so
+        // the object enters the view naturally; account for sprite bounds height when
+        // a sprite is provided so the whole object starts off-screen. z stays 0 — the
+        // gameplay plane.
+        float halfWidth = cam.orthographicSize * cam.aspect;
+        float spawnX = cam.transform.position.x - halfWidth + viewportX * (2f * halfWidth);
+
         float pushAbove = 0.5f;
         if (sr != null)
         {
             pushAbove = Mathf.Max(0.5f, sr.bounds.size.y * 0.75f);
         }
-        camTopWorld += Vector3.up * pushAbove;
-        return new Vector3(camTopWorld.x, camTopWorld.y, 0f);
+        return new Vector3(spawnX, GetWorldTopY(cam) + pushAbove, 0f);
+    }
+
+    /// <summary>
+    /// The camera's TOP edge in WORLD space: transform.position.y + orthographicSize.
+    /// Do NOT read it through ViewportToWorldPoint(..., z=1): an orthographic camera
+    /// projects along +z from its own plane (usually at z=-10), so a point at z=1 is
+    /// 11 units IN FRONT of the camera — far below the visible top. That bug parked
+    /// the boss at the bottom of the screen (2026-12-07).
+    ///
+    /// The depth rule for ViewportToWorldPoint in this project: viewport depth =
+    /// -camera.transform.position.z lands exactly on the gameplay plane z=0. Use it
+    /// for any world comparison; never use viewport depth 1 or 0 blindly.
+    /// </summary>
+    public static float GetWorldTopY(Camera cam)
+    {
+        if (cam == null) return 15f;
+        return cam.transform.position.y + cam.orthographicSize;
+    }
+
+    /// <summary>
+    /// ViewportToWorldPoint ON THE GAMEPLAY PLANE (world z=0): viewport depth =
+    /// -cam.transform.position.z. Returns world (x, y) at the given viewport point
+    /// with z forced to 0 (§2.6 helper so callers never repeat the plane math).
+    /// </summary>
+    public static Vector3 ViewportToGameplayPlane(Camera cam, Vector3 viewportPoint)
+    {
+        if (cam == null) return new Vector3(viewportPoint.x * 10f, viewportPoint.y * 10f, 0f);
+        Vector3 world = cam.ViewportToWorldPoint(new Vector3(viewportPoint.x, viewportPoint.y, -cam.transform.position.z));
+        world.z = 0f;
+        return world;
     }
 
     /// <summary>
     /// Despawn margin for enemies that finished their movement: how far BELOW the
     /// camera's bottom edge (world units) an enemy must travel before it is
-    /// recycled to the pool. Enemies enter just above the top edge and fly down;
-    /// once they are fully past this line they can never re-enter play, so the
-    /// pool takes them back instead of letting them drift forever (§memory).
+    /// recycled to the pool. Kept for documentation/back-compat; the Enemy/Obstacle
+    /// recycle lines now use "center fully outside the view" (bottom edge − own
+    /// half-height), because a big margin kept invisible enemies counting as
+    /// on-screen and stalled wave pacing (2026-12-07).
     /// The margin scales with orthographic size so it behaves the same at any
     /// resolution.
     /// </summary>
@@ -133,19 +167,35 @@ public static class CameraHelper
     }
 
     /// <summary>
+    /// Y line fully BELOW the camera's bottom edge for a sprite: bottom edge minus
+    /// its own half-height — an object whose CENTER is under this line has left the
+    /// view completely and can be recycled (§2.6: computed once per spawn, never per
+    /// frame). Uses GetWorldTopY-style plane math (see above), NOT ViewportToWorldPoint
+    /// at z=1.
+    /// </summary>
+    public static float GetBottomExitY(Camera cam, SpriteRenderer sr)
+    {
+        if (cam == null) return float.MinValue;
+        float spriteHalfHeight = sr != null ? sr.bounds.extents.y : 0.5f;
+        return cam.transform.position.y - cam.orthographicSize - spriteHalfHeight;
+    }
+
+    /// <summary>
     /// Horizontal patrol bounds for a hovering object (the boss): the camera's
     /// visible X band INSET by half the sprite width + a margin, so a sweep
     /// between these two X values keeps the whole sprite inside the screen at any
     /// aspect ratio. Computed once per pool Get from the camera + sprite bounds,
     /// never per frame (§2.6). Returns false when no camera exists — callers then
     /// keep their own spawn-derived bounds instead of inventing numbers.
+    /// Center = the camera plane's own x (transform.position), NOT a viewport point
+    /// at z=1 (see GetWorldTopY for why that projection is off-plane).
     /// </summary>
     public static bool TryGetHorizontalBand(Camera cam, SpriteRenderer sr, float margin, out float minX, out float maxX)
     {
         minX = 0f; maxX = 0f;
         if (cam == null) return false;
 
-        Vector3 center = cam.ViewportToWorldPoint(new Vector3(0.5f, 0.5f, 1f));
+        Vector3 center = cam.transform.position;
         float halfWidth = cam.orthographicSize * cam.aspect; // ortho half-width in world units
 
         float spriteHalf = 0.5f;

@@ -48,3 +48,10 @@ TASK 11 — Boss, roster, drops, bombs, obstacles · Code changes & why (§2.x r
 
 8. Prefab/SO authoring (Unity side) — everything from prefabs via pool rows + colorIDs, zero hand-placed
    objects in scenes (§2.8); each new prefab exactly one script on ROOT (§2.2); trigger colliders ON (§collision spine).
+
+## Update 2026-12-07 — verifier findings fixed in one pass
+- [x] SpaceObject.Init() now re-arms IsAlive (recycled objects were dead-flagged). §2.7.
+- [x] HandleWaveStarted no longer writes the wave index into the weapon LEVEL HUD text. §2.7.
+- [x] AsyncRunner drains cancellation instead of abandoning pending tasks (no "task failed").
+- [x] PoolSpaceObjects PlayersShip row colorID alpha → 0 (unset sentinel; no ship-by-color).
+- [x] BossEntryMovement speed 2 → 5 (entry dive ~4-5s instead of ~10s).

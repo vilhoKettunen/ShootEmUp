@@ -70,11 +70,4 @@ public class EnemyFalcon : Enemy
         Vector2 aim = playerPos - (Vector2)transform.position;
         return aim.sqrMagnitude > 0.01f ? aim.normalized : Vector2.down;
     }
-
-    /// <summary>Per-frame: advance the movement + off-screen recycle.</summary>
-    private void Update()
-    {
-        Move();
-        UpdateDespawn();
-    }
 }

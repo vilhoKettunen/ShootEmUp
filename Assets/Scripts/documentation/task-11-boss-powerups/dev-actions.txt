@@ -57,3 +57,13 @@ STATUS: ✅ CODE DONE (2026-11-30). Editor pass pending → editor-actions.txt.
 - [x] Move(): Patrol delta + phase-2 extra on X only + Mathf.Clamp(pos.x, patrolMinX, patrolMaxX).
 - [x] Boss.prefab: serialized screenEdgeMargin 0.4 added (only new Inspector value; §2.8 justified).
 - [ ] Play-test: boss visible for the whole fight at any window aspect ratio; phase 2 sweeps wider.
+
+## Update 2026-12-07 — boss hovers above the midpoint; lap waits for the kill
+- [x] Hover Y: midpoint + hoverAboveMidpoint (0.5) × upper half-height, from plane math
+      (GetWorldTopY), NOT ViewportToWorldPoint z=1 (that bug parked the boss at the bottom).
+- [x] Boss excluded from the stuck-recycle guard and never crosses its exit lines: it
+      survives until killed; WaveManager waits WaitForBossFightClearAsync (no cap) before
+      lap 2 — nothing spawns during the fight (§"boss stays alone on screen").
+- [x] Boss.prefab gained hoverAboveMidpoint: 0.5 (data, §2.8 justified).
+- [ ] Play-test: boss sweeps above the halfway line at both phases; next lap starts only
+      after the boss dies and its drops have drifted off.

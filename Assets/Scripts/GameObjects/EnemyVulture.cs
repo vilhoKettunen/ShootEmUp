@@ -54,19 +54,14 @@ public class EnemyVulture : Enemy
         base.ResetObject();
     }
 
-    /// <summary>Runs the shared pattern math (this enemy's flavor: Sine via its SO asset).</summary>
+    /// <summary>Runs the shared pattern math (this enemy's flavor: Sine via its SO asset).
+    /// The base Enemy.Update calls Move + on-screen tracking + despawn for every enemy,
+    /// so subclasses own ONLY their pattern (§2.7).</summary>
     protected override void Move()
     {
         if (!initialized || !IsActive) return;
 
         elapsed += Time.deltaTime * SpeedScale; // lap ramp scales movement speed
         transform.position = MovementPatterns.GetPosition(movementParameters, elapsed, spawnOrigin);
-    }
-
-    /// <summary>Per-frame: advance the movement + off-screen recycle.</summary>
-    private void Update()
-    {
-        Move();
-        UpdateDespawn();
     }
 }
